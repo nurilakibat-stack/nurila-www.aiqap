@@ -18,7 +18,21 @@
     s = String(s || '');
     const a = s.indexOf('{'), b = s.lastIndexOf('}');
     if (a < 0 || b < a) throw err('bad_json');
-    return JSON.parse(s.slice(a, b + 1));
+    try { return JSON.parse(s.slice(a, b + 1)); } catch (e) { const r = rescue(s.slice(a)); if (r) return r; throw err('bad_json'); }
+  }
+  /* If an answer was cut off, keep every complete item of its first list, e.g. 7 of 9 questions. */
+  function rescue(s) {
+    const m = /"(questions|cards|sources)"\s*:\s*\[/.exec(s); if (!m) return null;
+    const items = []; let i = m.index + m[0].length, depth = 0, start = -1, str = false, esc = false;
+    for (; i < s.length; i++) {
+      const ch = s[i];
+      if (str) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') str = false; continue; }
+      if (ch === '"') str = true;
+      else if (ch === '{') { if (!depth) start = i; depth++; }
+      else if (ch === '}') { depth--; if (!depth && start >= 0) { try { items.push(JSON.parse(s.slice(start, i + 1))); } catch (e) {} start = -1; } }
+      else if (ch === ']' && !depth) break;
+    }
+    return items.length ? { [m[1]]: items } : null;
   }
 
   /* ---------- input hygiene: everything from the browser is limited in size ---------- */
@@ -46,6 +60,8 @@
         chunks: arr(m.chunks).slice(0, 600).map((c, i) => ({ id: lim(c.id || 'c' + (i + 1), 10), label: lim(c.label, 80), text: lim(c.text, 2500) }))
       }
     };
+    let used = 0; // keep the prompt affordable even if a client sends a whole book
+    out.material.chunks = out.material.chunks.filter(c => (used += c.text.length) <= 70000);
     return out;
   }
 
@@ -108,7 +124,7 @@
         ctx(p),
         'DRAFT:\n' + JSON.stringify(draft)
       ].join('\n\n'),
-      tier: 'quick', max: 2500
+      tier: 'quick', max: kind === 'msg' ? 2500 : 7000
     };
   }
 
@@ -146,12 +162,12 @@
     },
     pool: {
       draft: p => ({ system: rules(p), prompt: 'Write 9 multiple-choice questions on the material below for a diagnostic test and a quiz: 3 questions at level 1 (basic recall), 3 at level 2 (understanding / application), 3 at level 3 (analysis). Each has 4 options, exactly one correct. Group them into 3–4 short subtopic names. Everything in ' + LN[p.lang] + '. Only facts supported by the SOURCES/MATERIAL.\n' +
-        'Return ONLY JSON: {"questions":[{"q":string,"options":[string,string,string,string],"answer":0-3,"level":1|2|3,"sub":string,"why":string (1–2 sentences explaining the correct answer),"ref":string}]}\n\n' + ctx(p), max: 4000 }),
+        'Return ONLY JSON: {"questions":[{"q":string,"options":[string,string,string,string],"answer":0-3,"level":1|2|3,"sub":string,"why":string (1–2 sentences explaining the correct answer),"ref":string}]}\n\n' + ctx(p), max: 7000 }),
       verify: (p, d) => verifyPrompt(p, d, 'json'),
       final: (p, d, v) => { const s = pick(d, v, 'questions'); const qs = arr(s.questions).map(qNorm).filter(Boolean); if (qs.length < 3) throw err('empty'); return { questions: qs, flagged: v ? arr(v.flagged).map(x => lim(x, 300)).slice(0, 8) : [], verified: !!(v && Array.isArray(v.questions)) }; }
     },
     cards: {
-      draft: p => ({ system: rules(p), prompt: 'Make ' + p.n + ' flashcards on the most important ideas of the material below: a short question on the front, a precise 1–2 sentence answer on the back. Everything in ' + LN[p.lang] + '. Only facts supported by the SOURCES/MATERIAL.\nReturn ONLY JSON: {"cards":[{"front":string,"back":string,"ref":string}]}\n\n' + ctx(p), max: 2500 }),
+      draft: p => ({ system: rules(p), prompt: 'Make ' + p.n + ' flashcards on the most important ideas of the material below: a short question on the front, a precise 1–2 sentence answer on the back. Everything in ' + LN[p.lang] + '. Only facts supported by the SOURCES/MATERIAL.\nReturn ONLY JSON: {"cards":[{"front":string,"back":string,"ref":string}]}\n\n' + ctx(p), max: 4500 }),
       verify: (p, d) => verifyPrompt(p, d, 'json'),
       final: (p, d, v) => { const s = pick(d, v, 'cards'); const cs = arr(s.cards).filter(c => c && c.front && c.back).map(c => ({ front: lim(c.front, 300), back: lim(c.back, 600), ref: c.ref ? lim(c.ref, 12) : null })).slice(0, 16); if (!cs.length) throw err('empty'); return { cards: cs, verified: !!(v && Array.isArray(v.cards)) }; }
     },

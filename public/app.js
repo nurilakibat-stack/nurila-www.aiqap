@@ -130,8 +130,21 @@ function srcList() {
 }
 const matName = () => mat.kind === 'demo' ? tx(curTopic().t) : mat.kind === 'topic' ? mat.topic : mat.name;
 const matLabel = () => mat.kind === 'own' ? t('tabOwn') + ' · ' + matName() + ' · ' + t('chunkN', { n: (mat.chunks || []).length }) : t('tabTopic') + ' · ' + matName() + ' · ' + t('srcN', { n: srcList().length });
+/* Big files: send at most MAT_CAP characters per request, taking chunks evenly across the whole file
+   (chunk ids stay the same, so every reference still points to the right place). */
+const MAT_CAP = 60000;
+function pickChunks(chunks) {
+  let total = 0; chunks.forEach(c => { total += (c.text || '').length; });
+  if (total <= MAT_CAP) return chunks;
+  const out = [], n = Math.ceil(total / MAT_CAP); let used = 0;
+  for (let i = 0; i < chunks.length; i += n) {
+    const t = (chunks[i].text || '').slice(0, 2500); if (used + t.length > MAT_CAP) continue;
+    out.push(chunks[i]); used += t.length;
+  }
+  return out.length ? out : chunks.slice(0, 1);
+}
 function matPayload() {
-  if (mat.kind === 'own') return { kind: 'own', topic: mat.name, chunks: (mat.chunks || []).map(c => ({ id: c.id, label: Parse.label(c.loc, L), text: c.text })) };
+  if (mat.kind === 'own') return { kind: 'own', topic: mat.name, chunks: pickChunks(mat.chunks || []).map(c => ({ id: c.id, label: Parse.label(c.loc, L), text: c.text.slice(0, 2500) })) };
   return { kind: 'topic', topic: matName(), sources: srcList() };
 }
 function resolveRef(r) {
