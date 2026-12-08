@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: aiqap
+    runtime: node
+    plan: starter            # accounts need a persistent disk; the Free plan has none
+    buildCommand: "echo no build"
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: DATA_DIR
+        value: /var/data
+    disk:
+      name: aiqap-data
+      mountPath: /var/data
+      sizeGB: 1

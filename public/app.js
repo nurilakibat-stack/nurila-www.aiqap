@@ -1,0 +1,852 @@
+/* AIQAP — the multi-page app: router with Motion-Slide transitions, 8 modes, progress, streak. */
+(function () {
+'use strict';
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const safeUrl = u => /^https:\/\/[^\s"'<>]+$/i.test(String(u || '')) ? String(u) : '';
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const cut = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; };
+const I18N = window.AIQAP_I18N, MODES = window.AIQAP_MODES, ORDER = window.AIQAP_MODE_ORDER, TOPICS = window.AIQAP_TOPICS, Engine = window.AIQAPEngine, Parse = window.AIQAPParse, MANI = window.AIQAP_MANIFESTO;
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+/* ===== Storage, accounts and sync =====
+   Everything is kept in this browser first (works for guests and offline). When the user signs in on the
+   AIQAP server, the keys in SYNC_KEYS are pulled from and pushed to their account (GET/PUT /api/state). */
+const SYNC_KEYS = ['prog', 'streak', 'mat', 'lang', 'pitch', 'lastDemo'];
+let onStoreSet = null;
+const mem = {};
+const Store = {
+  get(k, d) { try { const v = localStorage.getItem('aiqap2:' + k); if (v !== null) return JSON.parse(v); } catch (e) {} return k in mem ? mem[k] : d; },
+  setLocal(k, v) { mem[k] = v; try { localStorage.setItem('aiqap2:' + k, JSON.stringify(v)); } catch (e) {} },
+  set(k, v) { Store.setLocal(k, v); if (onStoreSet && SYNC_KEYS.includes(k)) onStoreSet(k); },
+  del(k) { delete mem[k]; try { localStorage.removeItem('aiqap2:' + k); } catch (e) {} }
+};
+const Auth = {
+  server: false, user: null,
+  async init() {
+    if (location.protocol !== 'file:') try {
+      const r = await fetch('api/auth/me', { cache: 'no-store' });
+      if (r.ok) { const j = await r.json(); if (j && 'user' in j) { Auth.server = true; Auth.user = j.user; if (Auth.user) await Sync.pull(false); return; } }
+    } catch (e) { /* no AIQAP server: local profile */ }
+    Auth.user = Store.get('profile', null);
+  },
+  async call(p, body) {
+    let r; try { r = await fetch('api/auth/' + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) }); } catch (e) { throw Object.assign(new Error('net'), { code: 'net' }); }
+    let j = {}; try { j = await r.json(); } catch (e) {}
+    if (!r.ok) throw Object.assign(new Error(j.error || 'failed'), { code: j.error || (r.status === 429 ? 'too_many' : 'failed') });
+    return j;
+  },
+  async register(name, email, password) { const j = await Auth.call('register', { name, email, password }); Auth.user = j.user; await Sync.pull(true); },
+  async login(email, password) { const j = await Auth.call('login', { email, password }); Auth.user = j.user; await Sync.pull(true); },
+  async logout() {
+    if (Auth.server) { await Sync.flush(); await Auth.call('logout').catch(() => {}); SYNC_KEYS.filter(k => k !== 'lang' && k !== 'pitch').forEach(k => Store.del(k)); }
+    else Store.set('profile', null);
+    Auth.user = null; reloadState();
+  },
+  async update(p) { if (Auth.server) { const j = await Auth.call('profile', p); Auth.user = j.user; } else { Auth.user = Object.assign({}, Auth.user, p); Store.set('profile', Auth.user); } },
+  async password(old, pw) { await Auth.call('password', { old, password: pw }); }
+};
+const Sync = {
+  t: null,
+  snapshot() { const o = {}; SYNC_KEYS.forEach(k => { const v = Store.get(k, null); if (v !== null && v !== undefined) o[k] = v; }); return o; },
+  async pull(merge) {
+    let s = null;
+    try { const r = await fetch('api/state', { cache: 'no-store' }); if (!r.ok) return; s = (await r.json()).state; } catch (e) { return; }
+    const local = Sync.snapshot();
+    if (s && typeof s === 'object' && Object.keys(s).length) {
+      if (merge) { // keep what was done on this device before signing in
+        if (local.streak && Array.isArray(local.streak.days)) { s.streak = s.streak || { days: [], best: 0 }; s.streak.days = [...new Set((s.streak.days || []).concat(local.streak.days))].sort().slice(-1000); s.streak.best = Math.max(s.streak.best || 0, local.streak.best || 0); }
+        if (local.prog && Array.isArray(local.prog.mistakes) && local.prog.mistakes.length) { s.prog = s.prog || {}; const ids = new Set((s.prog.mistakes || []).map(m => m.id)); s.prog.mistakes = local.prog.mistakes.filter(m => !ids.has(m.id)).concat(s.prog.mistakes || []).slice(0, 200); }
+      }
+      SYNC_KEYS.forEach(k => { if (k in s) Store.setLocal(k, s[k]); });
+      reloadState();
+      if (merge) Sync.push();
+    } else Sync.push();
+  },
+  push() { if (!Auth.server || !Auth.user) return; clearTimeout(Sync.t); Sync.t = setTimeout(() => Sync.send(), 1200); },
+  async flush(keep) { if (Sync.t) { clearTimeout(Sync.t); Sync.t = null; await Sync.send(keep); } },
+  async send(keep) {
+    Sync.t = null; if (!Auth.server || !Auth.user) return;
+    const state = Sync.snapshot(); let body = JSON.stringify({ state });
+    if (body.length > 2000000 && state.mat && state.mat.chunks) { state.mat = { kind: 'demo', id: Store.get('lastDemo', 'prompt') || 'prompt' }; body = JSON.stringify({ state }); }
+    try { await fetch('api/state', { method: 'PUT', headers: { 'content-type': 'application/json' }, body, keepalive: !!keep && body.length < 60000 }); } catch (e) {}
+  }
+};
+onStoreSet = () => Sync.push();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') Sync.flush(true); });
+
+/* ===== Language ===== */
+let L = Store.get('lang', 'kk'); if (!I18N[L]) L = 'kk';
+const t = (k, v) => { let s = (I18N[L] && I18N[L][k]) ?? I18N.kk[k] ?? k; if (v) for (const x in v) s = s.split('{' + x + '}').join(v[x]); return s; };
+const tx = o => o == null ? '' : typeof o === 'string' ? o : (o[L] ?? o.kk ?? '');
+const plRu = (n, a) => { const a10 = n % 10, a100 = n % 100; return a[a10 === 1 && a100 !== 11 ? 0 : a10 >= 2 && a10 <= 4 && (a100 < 10 || a100 >= 20) ? 1 : 2]; };
+const dw = n => L === 'kk' ? n + ' күн' : L === 'ru' ? n + ' ' + plRu(n, ['день', 'дня', 'дней']) : n + (n === 1 ? ' day' : ' days');
+const rowL = n => L === 'kk' ? 'күн қатарынан' : L === 'ru' ? plRu(n, ['день', 'дня', 'дней']) + ' подряд' : (n === 1 ? 'day' : 'days') + ' in a row';
+const MON = { kk: ['Қаңтар', 'Ақпан', 'Наурыз', 'Сәуір', 'Мамыр', 'Маусым', 'Шілде', 'Тамыз', 'Қыркүйек', 'Қазан', 'Қараша', 'Желтоқсан'], ru: ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'], en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] };
+const WD = { kk: ['Дс', 'Сс', 'Ср', 'Бс', 'Жм', 'Сб', 'Жс'], ru: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'], en: ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] };
+const CASEQ = [
+  { kk: 'Қызық шешім. Неге дәл осы тәсіл? Ол бұл жағдаяттың қай себебіне әсер етеді деп ойлайсың?', ru: 'Интересное решение. Почему именно этот подход? На какую причину ситуации он, по-вашему, влияет?', en: 'Interesting solution. Why this particular approach? Which cause of the situation do you think it addresses?' },
+  { kk: 'Түсіндім. Ең енжар немесе ең әлсіз оқушыларды бұл тәсілге қалай тартасың — бір нақты әрекет атай аласың ба?', ru: 'Понятно. Как вы вовлечёте самых пассивных или слабых учеников — можете назвать одно конкретное действие?', en: 'I see. How will you involve the least engaged or weakest students — can you name one concrete action?' },
+  { kk: 'Жақсы. Тәсілің жұмыс істегенін сабақ соңында қалай білесің — қандай дәлел жинайсың?', ru: 'Хорошо. Как в конце урока вы поймёте, что подход сработал, — какие доказательства соберёте?', en: 'Good. How will you know at the end of the lesson that your approach worked — what evidence will you collect?' },
+  { kk: 'Талдау: біз шешіміңді «себеп → әрекет → дәлел» тізбегі бойынша қарастырдық — бұл педагогикалық ойлаудың мықты құрылымы. Соңғы сұрақ: егер тәсілің нәтиже бермесе, қандай балама жоспарың бар?', ru: 'Разбор: мы прошли ваше решение по цепочке «причина → действие → доказательство» — это сильная структура педагогического мышления. Последний вопрос: если подход не сработает, какой у вас запасной план?', en: 'Review: we walked your solution through a “cause → action → evidence” chain — a strong structure for pedagogical thinking. Last question: if the approach doesn’t work, what’s your plan B?' },
+  { kk: 'Жарайсың! Күнді есептеу үшін «Аяқтау» батырмасын бас немесе «Жаңа кейс» таңда.', ru: 'Отлично! Нажмите «Завершить», чтобы засчитать день, или выберите «Новый кейс».', en: 'Well done! Press “Finish” to count the day or choose “New case”.' }];
+const FT = {
+  short: { kk: 'Толығырақ түсіндір: кемінде 3–4 сөйлем жаз.', ru: 'Раскройте подробнее: хотя бы 3–4 предложения.', en: 'Go deeper: write at least 3–4 sentences.' },
+  cause: { kk: 'Себеп-салдарды көрсет: «…болғандықтан, …» деп ойларыңды байланыстыр.', ru: 'Покажите причинно-следственные связи: «…, поэтому …».', en: 'Show cause and effect: link ideas with “…, so …”.' },
+  add: { kk: 'Келесі жолы мынаны қос: {x}.', ru: 'В следующий раз добавьте: {x}.', en: 'Next time include: {x}.' },
+  great: { kk: 'Өте жақсы! Енді осыны 10 жасар балаға түсіндіргендей қарапайым етіп айтып көр.', ru: 'Отлично! Теперь попробуйте объяснить это так просто, как десятилетнему ребёнку.', en: 'Excellent! Now try explaining it as simply as you would to a ten-year-old.' } };
+const CAUSE = /себебі|сондықтан|өйткені|болғандықтан|себеп|потому|поэтому|так как|значит|because|therefore|so that|since|\bso\b/;
+
+/* ===== Small UI helpers ===== */
+let tT;
+function toast(s) { const e = $('#toast'); e.textContent = s; e.hidden = false; clearTimeout(tT); tT = setTimeout(() => { e.hidden = true; }, 3400); }
+let lastFocus = null;
+function openModal(html, label) { lastFocus = document.activeElement; const d = $('#dlg'); d.innerHTML = '<div class="orn-b"></div>' + html; d.setAttribute('aria-label', label || ''); $('#ov').hidden = false; const f = d.querySelector('input[type=text],button,a'); if (f) f.focus(); }
+function closeModal() { $('#ov').hidden = true; $('#dlg').innerHTML = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+const icon = (id, cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' aria-hidden="true"><use href="#' + id + '"/></svg>';
+const QM = 'M20 15V9C20 4 15 1.5 11 2.5C7 3.5 6 7.5 8 9.5C10 11.5 13 10 12 8M20 9C20 4 25 1.5 29 2.5C33 3.5 34 7.5 32 9.5C30 11.5 27 10 28 8';
+const TT = 'M12 3C15 3 16 6 14 8C17 6 21 8 21 12C21 16 17 18 14 16C16 18 15 21 12 21C9 21 8 18 10 16C7 18 3 16 3 12C3 8 7 6 10 8C8 6 9 3 12 3Z';
+const COR = 'M2 22V11C2 6 6 2 11 2H22M2 11C2 7 6 6.5 7 8.5C8 10.5 6 11.5 5 10.5M11 2C7 2 6.5 6 8.5 7C10.5 8 11.5 6 10.5 5';
+const qm = (d = 0) => '<svg class="draw" viewBox="0 0 40 16" aria-hidden="true" style="--d:' + d + '"><path pathLength="1" d="' + QM + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+const divider = () => '<div class="divider" aria-hidden="true"><span class="ln"></span><svg class="draw" viewBox="0 0 120 28"><g fill="none" stroke-width="1.6" stroke-linecap="round"><path pathLength="1" stroke="#D9B26F" transform="translate(0 8)" d="' + QM + '"/><path pathLength="1" stroke="#4FB3AA" transform="translate(48 2)" d="' + TT + '" style="--d:250"/><path pathLength="1" stroke="#D9B26F" transform="translate(80 8)" d="' + QM + '"/></g></svg><span class="ln"></span></div>';
+const sh = (title, d, tag) => '<div class="sh">' + qm(d) + '<' + (tag || 'h2') + '>' + esc(title) + '</' + (tag || 'h2') + '></div>';
+const ICON_PATHS = ['M166 15A146 146 0 0 0 167 307', 'M110 30C90 40 80 54 88 64C96 74 109 68 111 80C113 92 99 98 105 106C111 114 125 112 131 102M134 36V62M144 40V62M154 44V62', 'M14 132C30 127 43 136 49 150C55 164 69 172 82 166C93 161 98 172 93 183C88 193 76 197 66 193', 'M52 262C58 240 75 222 96 216C114 211 124 223 137 222C147 222 151 232 145 240M125 254H170M131 266H170M125 278H160M137 290H165', 'M215 50V125H145M280 121V151H120M120 179H286M125 205H220V248H250'];
+
+/* ===== Material ===== */
+let mat = Store.get('mat', null); if (!mat || !mat.kind) mat = { kind: 'demo', id: 'prompt' };
+const saveMat = () => Store.set('mat', mat);
+const topicById = id => TOPICS.find(x => x.id === id);
+const curTopic = () => mat.kind === 'demo' ? (topicById(mat.id) || TOPICS[0]) : null;
+const demoTopic = () => curTopic() || topicById(Store.get('lastDemo', 'prompt')) || TOPICS[0];
+const slug = s => String(s || '').toLowerCase().replace(/\s+/g, '-').slice(0, 60);
+const matKey = () => mat.kind === 'demo' ? 'demo:' + mat.id : mat.kind === 'topic' ? 'topic:' + slug(mat.topic) : 'own:' + mat.sig;
+const contentKey = () => aiOn() ? matKey() : 'demo:' + demoTopic().id;
+function srcList() {
+  const tp = curTopic();
+  if (tp) return tp.src.map(s => ({ id: s.id, title: s.title, url: s.url, text: tx(s.f) }));
+  if (mat.kind === 'topic') return (mat.sources || []).map((s, i) => ({ id: 'S' + (i + 1), title: s.title, url: s.url, text: s.text, ai: !s.web, web: !!s.web }));
+  return [];
+}
+const matName = () => mat.kind === 'demo' ? tx(curTopic().t) : mat.kind === 'topic' ? mat.topic : mat.name;
+const matLabel = () => mat.kind === 'own' ? t('tabOwn') + ' · ' + matName() + ' · ' + t('chunkN', { n: (mat.chunks || []).length }) : t('tabTopic') + ' · ' + matName() + ' · ' + t('srcN', { n: srcList().length });
+function matPayload() {
+  if (mat.kind === 'own') return { kind: 'own', topic: mat.name, chunks: (mat.chunks || []).map(c => ({ id: c.id, label: Parse.label(c.loc, L), text: c.text })) };
+  return { kind: 'topic', topic: matName(), sources: srcList() };
+}
+function resolveRef(r) {
+  const raw = typeof r === 'string' ? r : (r && r.ref); if (!raw) return null;
+  const id = String(raw).replace(/[[\]\s]/g, ''), frag = r && r.fragment ? String(r.fragment) : '';
+  if (/^c\d+$/i.test(id) && mat.kind === 'own') { const c = (mat.chunks || []).find(x => x.id === id.toLowerCase()); return c ? { lab: Parse.label(c.loc, L), title: mat.name, url: '', frag: frag || cut(c.text, 220) } : null; }
+  const m = /^S(\d+)$/i.exec(id);
+  if (m) { const s = (aiOn() ? srcList() : demoTopic().src.map(x => ({ id: x.id, title: x.title, url: x.url, text: tx(x.f) }))).find(x => x.id === 'S' + m[1]); return s ? { lab: s.id, title: s.title, url: safeUrl(s.url), frag: frag || s.text, ai: s.ai } : null; }
+  return null;
+}
+function resolveRefs(refs) { const out = [], seen = new Set(); (refs || []).forEach(r => { const x = resolveRef(r); if (x && !seen.has(x.lab)) { seen.add(x.lab); out.push(x); } }); return out.sort((a, b) => a.lab.localeCompare(b.lab, 'en', { numeric: true })); }
+function refsEl(refs, open) {
+  const rs = resolveRefs(refs); if (!rs.length) return null;
+  const d = document.createElement('details'); if (open) d.open = true;
+  const s = document.createElement('summary'); s.textContent = t('sources') + ': ' + rs.map(r => r.lab).join(' · '); d.append(s);
+  const ul = document.createElement('ul'); ul.className = 'rl';
+  rs.forEach(r => { const li = document.createElement('li'), l = document.createElement('span'); l.className = 'lab'; l.textContent = r.lab; li.append(l);
+    const a = document.createElement(r.url ? 'a' : 'b'); a.textContent = r.title; if (r.url) { a.href = r.url; a.target = '_blank'; a.rel = 'noopener'; } li.append(a);
+    const p = document.createElement('p'); p.textContent = (r.ai ? t('aiSrc') + ' · ' : '') + r.frag; li.append(p); ul.append(li); });
+  d.append(ul); return d;
+}
+const refChips = refs => resolveRefs(refs).map(x => x.url ? '<a class="rc" href="' + esc(x.url) + '" target="_blank" rel="noopener" title="' + esc(x.title) + '">' + esc(x.lab) + '</a>' : '<span class="rc" title="' + esc(x.frag) + '">' + esc(x.lab) + '</span>').join('');
+
+/* ===== AI connection: own server → Claude (preview) → demo ===== */
+const AI = { mode: 'check', search: false, sample: null };
+let DICT = null;
+const aiOn = () => AI.mode === 'server' || AI.mode === 'claude';
+function setAIStatus() { $$('.aist').forEach(e => { e.dataset.s = AI.mode; e.hidden = !aiOn(); e.textContent = aiOn() ? t(AI.mode === 'server' ? 'aiServer' : 'aiClaude') : ''; }); }
+async function initAI() {
+  if (location.protocol !== 'file:') try {
+    const c = new AbortController(), tm = setTimeout(() => c.abort(), 4000);
+    const r = await fetch('api/health', { cache: 'no-store', signal: c.signal }); clearTimeout(tm);
+    if (r.ok) { const j = await r.json(); if (j && j.ai) { AI.mode = 'server'; AI.search = !!j.search; setAIStatus(); if (route && route.name === 'material') navigate(true); return; } }
+  } catch (e) { /* no server here */ }
+  AI.mode = 'demo'; setAIStatus();
+  if (window.claude && typeof window.claude.use === 'function') {
+    window.claude.use('dictation').then(d => { if (d) { DICT = d; wireDict(); } }).catch(() => {});
+    try { const s = await window.claude.use('sample'); if (s) { AI.sample = s; AI.mode = 'claude'; setAIStatus(); if (route && route.name === 'material') navigate(true); } } catch (e) {}
+  }
+}
+const callSample = async ({ system, prompt, tier }) => { const r = await AI.sample(system + '\n\n' + prompt, { cache: false, modelTier: tier === 'quick' ? 'quick' : 'default' }); return (r && r.text) || ''; };
+async function serverRun(task, payload, chk) {
+  const r = await fetch('api/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ task, payload }) });
+  if (!r.ok) { let code = 'failed'; try { code = (await r.json()).error || code; } catch (e) {} throw Object.assign(new Error(code), { code }); }
+  const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '', result = null, error = null;
+  const take = line => { line = line.trim(); if (!line) return; const o = JSON.parse(line); if (o.step && chk) chk.step(o.step); if (o.result) result = o.result; if (o.error) error = o.error; };
+  for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); let i; while ((i = buf.indexOf('\n')) >= 0) { take(buf.slice(0, i)); buf = buf.slice(i + 1); } }
+  take(buf);
+  if (error || !result) throw Object.assign(new Error(error || 'failed'), { code: error || 'failed' });
+  return result;
+}
+async function aiRun(task, payload, chk) {
+  if (AI.mode === 'server') return serverRun(task, payload, chk);
+  if (AI.mode === 'claude') return Engine.run(task, payload, callSample, n => chk && chk.step(n));
+  throw Object.assign(new Error('demo'), { code: 'demo' });
+}
+function aiFail(e) { const c = e && e.code; if (c === 'not_granted') { AI.mode = 'demo'; AI.sample = null; setAIStatus(); toast(t('aiDenied')); } else if (c === 'rate_limited') toast(t('aiBusy')); else toast(t('aiErr')); }
+
+/* Double-check indicator: "Step 1 drafting → Step 2 checking against sources → confirmed ✓" (at least 0.8 s) */
+function checker(parent, quiet) {
+  const el = document.createElement('div'); el.className = 'dc'; el.setAttribute('role', 'status');
+  el.innerHTML = '<span class="s" data-k="1"><i></i><em></em></span><span class="arr" aria-hidden="true">→</span><span class="s" data-k="2"><i></i><em></em></span>';
+  $('[data-k="1"] em', el).textContent = t('dc1'); $('[data-k="2"] em', el).textContent = t('dc2');
+  el.querySelectorAll('em').forEach(e => { e.style.fontStyle = 'normal'; });
+  parent.append(el); if (!quiet) el.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+  const t0 = Date.now(); let cur = 0;
+  const set = n => $$('.s', el).forEach(s => { const k = +s.dataset.k; s.classList.toggle('on', k === n); s.classList.toggle('ok', k < n); });
+  const ctl = {
+    el, step(n) { if (n <= cur) return; cur = n; set(Math.min(n, 3)); },
+    async demo() { ctl.step(1); await wait(420); ctl.step(2); await wait(420); },
+    async done(kind) {
+      if (cur < 2) ctl.step(2);
+      const dt = Date.now() - t0; if (dt < 800) await wait(800 - dt);
+      set(3); el.classList.add('done');
+      $('[data-k="2"] em', el).textContent = kind === 'demo' ? t('dcDemo') : kind === 'ok' ? t('dc3') : t('unverified');
+      await wait(reduced ? 200 : 650);
+    },
+    remove() { el.remove(); }
+  };
+  ctl.step(1); return ctl;
+}
+
+/* ===== Streak ===== */
+const pad = n => String(n).padStart(2, '0'), dkey = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), today = () => dkey(new Date());
+const addD = (k, n) => { const [a, b, c] = k.split('-').map(Number); return dkey(new Date(a, b - 1, c + n)); };
+let st = Store.get('streak', null); if (!st || !Array.isArray(st.days)) st = { days: [], best: 0 };
+function calc() {
+  const s = new Set(st.days), td = today(); let k = s.has(td) ? td : addD(td, -1), cur = 0;
+  while (s.has(k)) { cur++; k = addD(k, -1); }
+  let lng = 0, run = 0, prev = null; [...s].sort().forEach(d => { run = prev && addD(prev, 1) === d ? run + 1 : 1; lng = Math.max(lng, run); prev = d; });
+  return { cur, done: s.has(td), risk: !s.has(td) && cur > 0, best: Math.max(st.best || 0, lng) };
+}
+function renderStreakChip() { const c = calc(), b = $('#stBtn'); b.classList.toggle('lit', c.done); b.classList.toggle('risk', c.risk); $('#stN').textContent = c.cur; b.setAttribute('aria-label', t('streakT') + ': ' + dw(c.cur)); }
+function loadProg() { const p = Store.get('prog', null) || {}; ['mistakes', 'ucards'].forEach(k => { if (!Array.isArray(p[k])) p[k] = []; }); ['subs', 'srs', 'done', 'diag'].forEach(k => { if (!p[k] || typeof p[k] !== 'object') p[k] = {}; }); return p; }
+let prog = loadProg();
+function reloadState() {
+  st = Store.get('streak', null); if (!st || !Array.isArray(st.days)) st = { days: [], best: 0 };
+  prog = loadProg();
+  mat = Store.get('mat', null);
+  if (!mat || !mat.kind || (mat.kind === 'own' && !Array.isArray(mat.chunks)) || (mat.kind === 'topic' && !mat.topic)) mat = { kind: 'demo', id: Store.get('lastDemo', 'prompt') || 'prompt' };
+  const l = Store.get('lang', L); if (I18N[l]) L = l;
+  document.documentElement.classList.toggle('pitch', !!Store.get('pitch', false));
+  applyI18n(); renderHeader(); renderFooter(); renderStreakChip(); setAIStatus(); if (route) navigate(true);
+}
+const saveProg = () => Store.set('prog', prog);
+function completeDay(mode) {
+  const k = today(), had = st.days.includes(k);
+  if (!had) st.days = st.days.concat(k).slice(-1000);
+  const c = calc(); st.best = Math.max(st.best || 0, c.best); Store.set('streak', st);
+  prog.done[mode] = (prog.done[mode] || 0) + 1; saveProg();
+  renderStreakChip(); toast(t('doneToast', { s: dw(c.cur) }));
+  if (!had) { const b = $('#stBtn'); b.classList.remove('pulse'); void b.offsetWidth; b.classList.add('pulse'); }
+}
+function addSub(q, ok) {
+  const key = contentKey(), e = prog.subs[key] = prog.subs[key] || { name: aiOn() ? matName() : tx(demoTopic().t), s: {} };
+  const sid = q.sid || q.sub || '—', x = e.s[sid] = e.s[sid] || { c: 0, t: 0, name: q.sub };
+  x.t++; if (ok) x.c++; saveProg();
+}
+function addMistake(q, chosen, mode) {
+  prog.mistakes.unshift({ id: uid(), key: contentKey(), topic: aiOn() ? matName() : tx(demoTopic().t), mode, q: q.q, your: q.options[chosen], right: q.options[q.answer], why: q.why || '', ref: q.ref || null, date: Date.now(), carded: false });
+  prog.mistakes = prog.mistakes.slice(0, 200); saveProg();
+}
+function mistakeToCard(m) { if (m.carded) return false; prog.ucards.push({ id: 'u:' + m.id, key: m.key, f: m.q, b: m.right + (m.why ? ' — ' + m.why : ''), ref: m.ref }); m.carded = true; saveProg(); return true; }
+const subName = (key, sid, x) => { if (key.startsWith('demo:')) { const tp = topicById(key.slice(5)); if (tp && tp.subs[sid]) return tx(tp.subs[sid]); } return x.name || sid; };
+
+/* ===== Router & Motion-Slide transitions ===== */
+const ORDER_IDX = { home: 0, material: 1, modes: 2, mode: 3, progress: 4 };
+let route = null, navCount = 0;
+function parseHash() {
+  const h = location.hash.replace(/^#\/?/, ''), [a, b] = h.split('/');
+  if (a === 'mode' && MODES[b]) return b === 'progress' ? { name: 'progress' } : { name: 'mode', id: b };
+  if (a === 'material' || a === 'modes' || a === 'progress') return { name: a };
+  if (MODES[a] && a !== 'progress') return { name: 'mode', id: a };
+  return { name: 'home' };
+}
+function navigate(noAnim) {
+  const r = parseHash(), prev = route;
+  const dir = !prev || noAnim ? 0 : (ORDER_IDX[r.name] - ORDER_IDX[prev.name]) || (r.name === 'mode' ? 1 : 0);
+  route = r; navCount++; stopMic();
+  const page = document.createElement('div'); page.className = 'page';
+  ({ home: pageHome, material: pageMaterial, modes: pageModes, mode: pageMode, progress: pageProgress })[r.name](page, r);
+  swap(page, dir);
+  renderNav(); renderCrumbs(); setAIStatus();
+  document.title = (r.name === 'home' ? 'AIQAP — ' + t('motto') : (r.name === 'mode' ? tx(MODES[r.id].t) : t('nav' + r.name[0].toUpperCase() + r.name.slice(1))) + ' · AIQAP');
+}
+function swap(page, dir) {
+  const stage = $('#stage'), old = [...stage.children];
+  window.scrollTo(0, 0);
+  stage.append(page);
+  requestAnimationFrame(() => page.classList.add('in'));
+  if (!old.length || reduced || !dir) { old.forEach(o => o.remove()); return; }
+  const dx = dir > 0 ? 1 : -1, ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
+  old.forEach(o => { o.classList.add('leaving'); const a = o.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateX(' + (-dx * 10) + '%)', opacity: 0 }], { duration: 480, easing: ease, fill: 'forwards' }); a.onfinish = () => o.remove(); });
+  page.animate([{ transform: 'translateX(' + (dx * 10) + '%)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 680, easing: ease });
+  stage.focus({ preventScroll: true });
+}
+function renderNav() { const n = route.name === 'mode' ? 'modes' : route.name; $$('[data-nav]').forEach(a => { if (a.dataset.nav === n) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); }
+function renderCrumbs() {
+  const c = $('#crumbs'), r = route;
+  if (r.name === 'home') { c.hidden = true; return; }
+  const items = [['#/', t('navHome')]];
+  if (r.name !== 'progress') items.push(['#/material', t('navMaterial')]);
+  if (r.name === 'modes' || r.name === 'mode') items.push(['#/modes', t('navModes')]);
+  if (r.name === 'mode') items.push([null, tx(MODES[r.id].t)]);
+  if (r.name === 'progress') items.push([null, t('navProgress')]);
+  if (r.name === 'material') items[items.length - 1][0] = null;
+  if (r.name === 'modes') items[items.length - 1][0] = null;
+  c.innerHTML = '<button type="button" class="bk" id="bkBtn">' + icon('ia') + esc(t('back')) + '</button>' +
+    items.map((x, i) => (i ? '<span class="sep" aria-hidden="true">›</span>' : '') + (x[0] ? '<a href="' + x[0] + '">' + esc(x[1]) + '</a>' : '<b aria-current="page">' + esc(x[1]) + '</b>')).join('');
+  c.hidden = false;
+  $('#bkBtn').onclick = () => { if (navCount > 1 && history.length > 1) history.back(); else location.hash = r.name === 'mode' ? '#/modes' : r.name === 'modes' ? '#/material' : '#/'; };
+}
+
+/* ===== Header, footer, i18n ===== */
+const AV = [['#4FB3AA', '#1F4E4A'], ['#F2A99A', '#1F4E4A'], ['#D9B26F', '#1F4E4A'], ['#0B4F4C', '#FFF8EE'], ['#A8DED8', '#1F4E4A'], ['#B8513C', '#FFF8EE']];
+function applyI18n() { document.documentElement.lang = L; $$('[data-i]').forEach(e => { e.textContent = t(e.dataset.i); }); $$('[data-ip]').forEach(e => { e.placeholder = t(e.dataset.ip); }); $$('[data-ia]').forEach(e => { e.setAttribute('aria-label', t(e.dataset.ia)); }); }
+function renderHeader() {
+  $$('.langs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.l === L));
+  $('#pitchBtn').setAttribute('aria-pressed', document.documentElement.classList.contains('pitch'));
+  const u = Auth.user, lb = $('#loginBtn'), a = u ? (AV[u.av | 0] || AV[0]) : null;
+  lb.innerHTML = u ? '<span class="av" style="background:' + a[0] + ';color:' + a[1] + '">' + esc((u.name || '?').trim().charAt(0).toUpperCase()) + '</span><span class="ln">' + esc(u.name) + '</span>'
+    : icon('iu', 'ui') + '<span class="ln">' + esc(t('login')) + '</span>';
+  lb.setAttribute('aria-label', u ? t('pT') + ': ' + u.name : t('login'));
+}
+function renderFooter() { $('#manH').textContent = MANI[L]; $('#manAlt').innerHTML = Object.keys(MANI).filter(k => k !== L).map(k => '<span lang="' + k + '">' + esc(MANI[k]) + '</span>').join(''); }
+function infoModal(id) {
+  const m = MODES[id];
+  openModal('<p class="mh">' + esc(t('infoH')) + '</p><h2>' + esc(tx(m.t)) + '</h2><p>' + esc(tx(m.i)) + '</p><p class="basis"><b>' + esc(t('basis')) + ':</b> ' + esc(tx(m.b)) + '</p><div class="mact"><button type="button" class="btn2" data-close>' + esc(t('ok')) + '</button>' +
+    (route && route.name === 'mode' && route.id === id ? '' : '<a class="btn" data-close href="' + (id === 'progress' ? '#/progress' : '#/mode/' + id) + '">' + esc(t('start')) + '</a>') + '</div>', tx(m.t));
+}
+const authErr = c => t({ exists: 'errExists', bad_login: 'errBad', email: 'errEmail', password: 'errPw', name: 'errName', too_many: 'errMany' }[c] || 'errNet');
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+function accountModal() {
+  if (!Auth.server) return profileModal();
+  const u = Auth.user;
+  if (u) {
+    const a = AV[u.av | 0] || AV[0];
+    openModal('<h2>' + esc(t('pT')) + '</h2><div class="acc"><span class="av" style="background:' + a[0] + ';color:' + a[1] + '">' + esc(u.name.charAt(0).toUpperCase()) + '</span><div><b>' + esc(u.name) + '</b><small>' + esc(u.email) + '</small></div></div><p class="note" style="margin-bottom:.8rem">✓ ' + esc(t('syncOn')) + '</p>' +
+      '<form id="pf"><label>' + esc(t('pName')) + '<input class="field" type="text" id="pn" maxlength="40" required value="' + esc(u.name) + '"></label><fieldset><legend>' + esc(t('pAva')) + '</legend><div class="avs">' +
+      AV.map((c, i) => '<label class="avo"><input type="radio" name="av" value="' + i + '"' + (i === (u.av | 0) ? ' checked' : '') + '><span style="background:' + c[0] + ';color:' + c[1] + '">' + esc(u.name.charAt(0).toUpperCase()) + '</span></label>').join('') + '</div></fieldset><div class="mact"><button class="btn">' + esc(t('pSave')) + '</button></div></form>' +
+      '<details><summary>' + esc(t('chPw')) + '</summary><form id="pwf" class="auth" style="margin-top:.7rem"><label>' + esc(t('oldPw')) + '<input class="field" type="password" id="op" autocomplete="current-password" required></label><label>' + esc(t('newPw')) + ' <span class="hint">' + esc(t('pwHint')) + '</span><input class="field" type="password" id="np" autocomplete="new-password" minlength="8" required></label><p class="err" id="pwErr" role="alert"></p><div class="mact"><button class="btn2">' + esc(t('chPw')) + '</button></div></form></details>' +
+      '<div class="mact"><button type="button" class="btn3" id="out">' + esc(t('logout')) + '</button></div>', t('pT'));
+    $('#pn').addEventListener('input', e => { const ch = (e.target.value.trim() || 'A').charAt(0).toUpperCase(); $$('.avo span').forEach(s => { s.textContent = ch; }); });
+    $('#pf').addEventListener('submit', async e => { e.preventDefault(); const name = $('#pn').value.trim(); if (!name) return; try { await Auth.update({ name, av: +((($('input[name=av]:checked') || {}).value) || 0) }); renderHeader(); closeModal(); toast(t('saved')); } catch (err) { toast(authErr(err.code)); } });
+    $('#pwf').addEventListener('submit', async e => { e.preventDefault(); const np = $('#np').value; if (np.length < 8) { $('#pwErr').textContent = t('errPw'); return; } try { await Auth.password($('#op').value, np); $('#pwErr').textContent = ''; e.target.reset(); toast(t('pwChanged')); } catch (err) { $('#pwErr').textContent = authErr(err.code); } });
+    $('#out').addEventListener('click', async () => { closeModal(); await Auth.logout(); renderHeader(); });
+    return;
+  }
+  let mode = 'in';
+  openModal('<div class="auth"><h2>' + esc(t('pT')) + '</h2><div class="tabs" role="tablist"><button type="button" role="tab" data-at="in">' + esc(t('login')) + '</button><button type="button" role="tab" data-at="up">' + esc(t('register')) + '</button></div>' +
+    '<form id="af" novalidate><label id="nmL" hidden>' + esc(t('pName')) + '<input class="field" type="text" id="an" maxlength="40" autocomplete="name"></label><label>' + esc(t('email')) + '<input class="field" type="email" id="ae" autocomplete="email" inputmode="email"></label>' +
+    '<label>' + esc(t('password')) + ' <span class="hint" id="ph" hidden>' + esc(t('pwHint')) + '</span><input class="field" type="password" id="ap" autocomplete="current-password"></label><p class="err" id="aerr" role="alert"></p><div class="mact"><button class="btn" id="asub"></button></div></form>' +
+    '<p class="note" style="margin-top:.8rem">' + esc(t('accNote')) + '</p></div>', t('pT'));
+  const setMode = m => { mode = m; $$('[data-at]').forEach(b => b.setAttribute('aria-selected', b.dataset.at === m)); $('#nmL').hidden = m !== 'up'; $('#ph').hidden = m !== 'up'; $('#ap').autocomplete = m === 'up' ? 'new-password' : 'current-password'; $('#asub').textContent = t(m === 'up' ? 'register' : 'login'); $('#aerr').textContent = ''; };
+  $$('[data-at]').forEach(b => b.addEventListener('click', () => { setMode(b.dataset.at); (b.dataset.at === 'up' ? $('#an') : $('#ae')).focus(); }));
+  setMode('in'); $('#ae').focus();
+  $('#af').addEventListener('submit', async e => {
+    e.preventDefault(); const name = $('#an').value.trim(), email = $('#ae').value.trim(), pw = $('#ap').value, err = $('#aerr');
+    if (mode === 'up' && !name) { err.textContent = t('errName'); return; }
+    if (!EMAIL_RE.test(email)) { err.textContent = t('errEmail'); return; }
+    if (mode === 'up' && pw.length < 8) { err.textContent = t('errPw'); return; }
+    if (!pw) { err.textContent = t('errBad'); return; }
+    const b = $('#asub'); b.disabled = true; err.textContent = '';
+    try { if (mode === 'up') await Auth.register(name, email, pw); else await Auth.login(email, pw); closeModal(); renderHeader(); if (route && route.name === 'progress') navigate(true); toast(t('welcome', { n: Auth.user.name })); }
+    catch (x) { err.textContent = authErr(x.code); b.disabled = false; }
+  });
+}
+function profileModal() {
+  const u = Auth.user, init = ((u && u.name) || 'A').charAt(0).toUpperCase();
+  openModal('<h2>' + esc(t('pT')) + '</h2><form id="pf"><label>' + esc(t('pName')) + '<input class="field" type="text" id="pn" maxlength="30" required value="' + esc(u ? u.name : '') + '"></label><fieldset><legend>' + esc(t('pAva')) + '</legend><div class="avs">' +
+    AV.map((c, i) => '<label class="avo"><input type="radio" name="av" value="' + i + '"' + (i === ((u && u.av) | 0) ? ' checked' : '') + '><span style="background:' + c[0] + ';color:' + c[1] + '">' + esc(init) + '</span></label>').join('') +
+    '</div></fieldset><p class="note">' + esc(t('pNote')) + '</p><div class="mact">' + (u ? '<button type="button" class="btn3" id="pOut">' + esc(t('pOut')) + '</button>' : '') + '<button class="btn">' + esc(t('pSave')) + '</button></div></form>', t('pT'));
+  $('#pn').addEventListener('input', e => { const ch = (e.target.value.trim() || 'A').charAt(0).toUpperCase(); $$('.avo span').forEach(s => { s.textContent = ch; }); });
+  $('#pf').addEventListener('submit', async e => { e.preventDefault(); const name = $('#pn').value.trim(); if (!name) return; await Auth.update({ name, av: +((($('input[name=av]:checked') || {}).value) || 0) }); renderHeader(); closeModal(); });
+  const o = $('#pOut'); if (o) o.addEventListener('click', async () => { closeModal(); await Auth.logout(); renderHeader(); });
+}
+
+/* ===================== PAGES ===================== */
+function emblemSVG() {
+  let rings = '<svg class="rings draw" viewBox="0 0 400 400" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle pathLength="1" cx="200" cy="200" r="176"/><circle pathLength="1" cx="200" cy="200" r="150" style="--d:300"/>';
+  for (let i = 0; i < 12; i++) rings += '<path pathLength="1" style="--d:' + (200 + i * 60) + '" transform="rotate(' + (i * 30) + ' 200 200) translate(188 6) scale(.6)" d="' + TT + '"/>';
+  rings += '</g></svg>';
+  const corner = c => '<svg class="corner ' + c + ' draw" viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="' + COR + '" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" style="--d:500"/></svg>';
+  const ic = '<svg class="ic" viewBox="0 0 310 320" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">' + ICON_PATHS.map(d => '<path pathLength="1" d="' + d + '"/>').join('') +
+    [[215, 40], [280, 111], [296, 179], [260, 248]].map(p => '<circle pathLength="1" cx="' + p[0] + '" cy="' + p[1] + '" r="11"/>').join('') + '<circle cx="166" cy="15" r="8" fill="currentColor" stroke="none"/><circle cx="167" cy="307" r="8" fill="currentColor" stroke="none"/></g></svg>';
+  return '<div class="emblem rv" style="--i:2" role="img" aria-label="AIQAP">' + rings + corner('c1') + corner('c2') + corner('c3') + corner('c4') + '<div class="mark">' + ic + '<span class="hr"></span><svg class="wm" viewBox="-5 -5 805 140" aria-hidden="true"><use href="#lg-word"/></svg></div></div>';
+}
+function riskBanner() { const c = calc(); return c.risk ? '<div class="riskb">' + icon('fl') + '<p>' + esc(t('risk', { n: dw(c.cur + 1) })) + '</p><a class="btn" href="#/modes">' + esc(t('riskGo')) + '</a></div>' : ''; }
+
+function pageHome(el) {
+  const steps = [['ib', 's1T', 's1D', '#/material'], ['ig', 's2T', 's2D', '#/modes'], ['i2', 's3T', 's3D', '#/mode/socratic']];
+  el.innerHTML = '<section class="hero"><div class="wrap"><div class="rv" style="--i:0">' + riskBanner() + '<h1>' + esc(t('heroT')) + '</h1><p class="motto">' + qm(200) + '<span>' + esc(t('motto')) + '</span></p><p class="lead">' + esc(t('heroP')) + '</p>' +
+    '<div class="cta"><a class="btn big" href="#/material">' + esc(t('heroCta1')) + icon('ir') + '</a><a class="btn3 big" href="#/modes">' + esc(t('heroCta2')) + '</a></div></div>' + emblemSVG() + '</div></section><div class="orn-b"></div>' +
+    '<section class="band"><div class="wrap">' + sh(t('howT'), 0) + '<div class="steps">' + steps.map((s, i) => '<a class="card step rv frame" style="--i:' + (i + 1) + '" href="' + s[3] + '"><span class="n">' + icon(s[0]) + '</span><h3>' + (i + 1) + '. ' + esc(t(s[1])) + '</h3><p>' + esc(t(s[2])) + '</p><span class="go">' + esc(t('start')) + icon('ir') + '</span></a>').join('') + '</div></div></section>' +
+    divider() +
+    '<section class="band"><div class="wrap trust"><div class="rv" style="--i:1">' + sh(t('trustT'), 150) + '<p class="lead">' + esc(t('trustP')) + '</p></div><div class="card frame rv" style="--i:2" id="trustDemo"></div></div></section>' +
+    '<section class="band" style="padding-top:0"><div class="wrap"><div class="guide rv"><span class="gi">' + icon('itg') + '</span><div><h2>' + esc(t('guideT')) + '</h2><p>' + esc(t('guideP')) + '</p></div><a class="tgb" href="' + esc(window.AIQAP_TELEGRAM) + '" target="_blank" rel="noopener">' + icon('itg') + esc(t('guideBtn')) + '</a></div></div></section>' +
+    '<section class="band alt"><div class="wrap">' + sh(t('modesPrev'), 0) + '<div class="chips" style="margin-top:1rem">' + ORDER.map((id, i) => '<a class="chip rv" style="--i:' + i + '" href="' + (id === 'progress' ? '#/progress' : '#/mode/' + id) + '">' + icon(MODES[id].ic) + esc(tx(MODES[id].t)) + '</a>').join('') + '</div></div></section>';
+  // a live sample of the double check
+  const box = $('#trustDemo', el), tp = demoTopic(), card = tp.cards[0];
+  const loop = async () => {
+    while (box.isConnected) {
+      box.innerHTML = '<div class="msg ai"><span class="ta">' + icon('lg-icon') + '</span><div class="bub"><p></p></div></div>';
+      $('.bub p', box).textContent = tx(card.f);
+      const chk = checker(box, true); chk.el.style.marginLeft = '0'; await chk.demo(); await chk.done('ok');
+      if (!box.isConnected) return;
+      const m = document.createElement('div'); m.className = 'msg ai'; m.innerHTML = '<span class="ta">' + icon('lg-icon') + '</span><div class="bub"><p></p><div class="meta"><span class="tag v">✓ ' + esc(t('verified')) + '</span></div></div>';
+      $('p', m).textContent = tx(card.b); const r = refsEl([card.r], true); if (r) $('.meta', m).append(r);
+      chk.remove(); box.append(m);
+      await wait(6500);
+    }
+  };
+  setTimeout(loop, 900);
+}
+
+function pageMaterial(el) {
+  let tab = mat.kind === 'own' ? 'own' : 'topic', pending = null;
+  el.innerHTML = '<div class="wrap"><div class="ph rv">' + sh(t('matT'), 0, 'h1') + '<p class="lead">' + esc(t('matP')) + '</p></div>' +
+    '<div class="tabs rv" style="--i:1" role="tablist"><button type="button" role="tab" data-tab="topic">' + esc(t('tabTopic')) + '</button><button type="button" role="tab" data-tab="own">' + esc(t('tabOwn')) + '</button></div>' +
+    '<div id="pT" role="tabpanel"><h3 class="rv" style="--i:2;margin-bottom:.8rem">' + esc(t('demoTopics')) + '</h3><div class="topics" id="tps"></div>' +
+    '<h3 style="margin:1.6rem 0 .7rem">' + esc(t('searchT')) + '</h3><form class="row" id="fS"><label class="sr" for="tq">' + esc(t('searchT')) + '</label><input class="field" id="tq" autocomplete="off" placeholder="' + esc(t('topicPh')) + '"><button class="btn" id="fB">' + icon('is') + esc(t('find')) + '</button></form>' +
+    '<p class="note" id="sNote" style="margin-top:.5rem"></p><p class="note" id="sMsg" aria-live="polite" style="color:var(--cod);font-weight:500"></p><ul class="srcs" id="srcs"></ul></div>' +
+    '<div id="pO" role="tabpanel" hidden><label class="drop" id="drop">' + icon('iup') + '<b>' + esc(t('dropT')) + '</b><span class="note">' + esc(t('dropF')) + '</span><input type="file" id="file" accept=".txt,.md,.docx,.pptx,.pdf"></label>' +
+    '<p class="note" id="pMsg" aria-live="polite" style="margin-top:.6rem"></p><div id="pv" hidden><h3 style="margin-top:1rem">' + esc(t('preview')) + ': <span id="pvN"></span></h3><ul class="chunks" id="chunks"></ul><div class="row" style="margin-top:.7rem"><button type="button" class="btn" id="useP">' + esc(t('useOwn')) + '</button></div></div>' +
+    '<h3 style="margin:1.6rem 0 .6rem">' + esc(t('pasteT')) + '</h3><label class="sr" for="paste">' + esc(t('pasteT')) + '</label><textarea class="field" id="paste" placeholder="' + esc(t('pastePh')) + '"></textarea>' +
+    '<div class="row" style="margin-top:.6rem"><button type="button" class="btn2" id="useT">' + esc(t('usePaste')) + '</button><button type="button" class="btn3" id="demoN">' + icon('id') + esc(t('demoNotes')) + '</button></div><p class="note" style="margin-top:.8rem">' + esc(t('ownNote')) + '</p></div>' +
+    '<div class="actbar"><b>' + esc(t('active')) + ':</b><span class="v" id="actV"></span><span class="aist"></span><a class="btn" href="#/modes">' + esc(t('toModes')) + icon('ir') + '</a></div></div>';
+  const render = () => {
+    $$('[data-tab]', el).forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
+    $('#pT', el).hidden = tab !== 'topic'; $('#pO', el).hidden = tab !== 'own';
+    $('#tps', el).innerHTML = TOPICS.map((tp, i) => '<button type="button" class="card topic frame rv" style="--i:' + (i + 2) + '" data-tp="' + tp.id + '" aria-pressed="' + (mat.kind === 'demo' && mat.id === tp.id) + '"><span class="ic">' + icon(tp.ic) + '</span><h3>' + esc(tx(tp.t)) + '</h3><p>' + esc(tx(tp.d)) + '</p><span class="tag v sel">' + icon('ik') + esc(t('chosen')) + '</span></button>').join('');
+    $('#sNote', el).textContent = AI.mode === 'server' ? (AI.search ? t('searchNote') : t('searchNoteClaude')) : AI.mode === 'claude' ? t('searchNoteClaude') : t('demoOnly');
+    $('#srcs', el).innerHTML = (mat.kind !== 'own' ? srcList() : []).map(s => { const u = safeUrl(s.url); let d = ''; try { d = u ? new URL(u).hostname.replace(/^www\./, '') : ''; } catch (e) {}
+      return '<li><span class="lab">' + esc(s.id) + '</span>' + (u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(s.title) + '</a>' : '<b>' + esc(s.title) + '</b>') + '<small>' + esc(d) + (s.web ? ' · ' + esc(t('webSrc')) : s.ai ? ' · ' + esc(t('aiSrc')) : '') + '</small><p>' + esc(s.text) + '</p></li>'; }).join('');
+    $('#actV', el).textContent = matLabel(); setAIStatus();
+    if (el.classList.contains('in')) $$('.rv', el).forEach(x => { x.style.opacity = 1; x.style.transform = 'none'; });
+  };
+  el.addEventListener('click', e => {
+    const tb = e.target.closest('[data-tab]'); if (tb) { tab = tb.dataset.tab; render(); return; }
+    const tp = e.target.closest('[data-tp]'); if (tp) { mat = { kind: 'demo', id: tp.dataset.tp }; Store.set('lastDemo', mat.id); saveMat(); render(); toast(t('topicSet')); }
+  });
+  $('#fS', el).addEventListener('submit', async e => {
+    e.preventDefault(); const v = $('#tq', el).value.trim(); $('#sMsg', el).textContent = ''; if (!v) return;
+    const hit = TOPICS.find(tp => Object.values(tp.t).some(x => x.toLowerCase().includes(v.toLowerCase())) || (/промт|промпт|prompt/i.test(v) && tp.id === 'prompt') || (/ыбырай|ибрай|алтынсарин|altynsarin/i.test(v) && tp.id === 'ybyrai') || (/present simple/i.test(v) && tp.id === 'present'));
+    if (hit) { mat = { kind: 'demo', id: hit.id }; Store.set('lastDemo', hit.id); saveMat(); render(); toast(t('topicSet')); return; }
+    if (!aiOn()) { $('#sMsg', el).textContent = t('demoOnly'); return; }
+    const b = $('#fB', el); b.disabled = true; $('#sMsg', el).innerHTML = '<span class="spin"></span> ' + esc(t('finding'));
+    try {
+      let sources = [];
+      if (AI.mode === 'server' && AI.search) {
+        const r = await fetch('api/sources', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ topic: v, lang: L }) });
+        const j = await r.json(); if (!r.ok) throw Object.assign(new Error(j.error), { code: j.error }); sources = j.sources || [];
+      } else {
+        const p = Engine.sourcesPrompt(v, L);
+        const txt = AI.mode === 'claude' ? await callSample({ system: p.system, prompt: p.prompt.replace('Use web search to find', 'From your knowledge, name') }) : '';
+        sources = (Engine.parseJSON(txt).sources || []).slice(0, 5).map(s => ({ title: String(s.title || '').slice(0, 160), url: safeUrl(s.url), text: String(s.summary || '').slice(0, 420), web: false }));
+      }
+      mat = { kind: 'topic', topic: v, sources }; saveMat(); $('#sMsg', el).textContent = ''; toast(t('topicSet'));
+    } catch (err) { $('#sMsg', el).textContent = ''; aiFail(err); }
+    b.disabled = false; render();
+  });
+  const showPending = () => {
+    $('#pv', el).hidden = !pending; if (!pending) return;
+    $('#pvN', el).textContent = pending.name + ' · ' + t('parsed', { n: pending.chunks.length });
+    $('#chunks', el).innerHTML = pending.chunks.slice(0, 80).map(c => '<li><span class="lab">' + esc(Parse.label(c.loc, L)) + '</span><span>' + esc(cut(c.text, 180)) + '</span></li>').join('');
+  };
+  const accept = (name, res) => { pending = { name, sig: name.length + ':' + res.chunks.length + ':' + res.chunks[0].text.slice(0, 40), chunks: res.chunks }; showPending(); };
+  const readFile = async f => {
+    if (!f) return; const m = $('#pMsg', el); m.innerHTML = '<span class="spin"></span> ' + esc(t('parsing'));
+    try { const r = await Parse.file(f); m.textContent = t('parsed', { n: r.chunks.length }); accept(f.name, r); }
+    catch (err) { pending = null; showPending(); m.textContent = err.code === 'big' ? t('parseBig') : err.code === 'empty' ? t('parseEmpty') : t('parseErr'); }
+  };
+  $('#file', el).addEventListener('change', e => { readFile(e.target.files && e.target.files[0]); e.target.value = ''; });
+  const drop = $('#drop', el);
+  ['dragenter', 'dragover'].forEach(k => drop.addEventListener(k, e => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(k => drop.addEventListener(k, e => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', e => readFile(e.dataTransfer.files && e.dataTransfer.files[0]));
+  $('#useP', el).addEventListener('click', () => { if (!pending) return; mat = { kind: 'own', name: pending.name, sig: pending.sig, chunks: pending.chunks }; saveMat(); render(); toast(t('ownSet')); });
+  $('#useT', el).addEventListener('click', () => { const v = $('#paste', el).value.trim(); if (v.length < 60) { toast(t('parseEmpty')); return; } try { const r = Parse.text(v); accept(t('pasteT'), r); mat = { kind: 'own', name: cut(v.split('\n')[0], 40), sig: pending.sig, chunks: r.chunks }; saveMat(); render(); toast(t('ownSet')); } catch (err) { toast(t('parseErr')); } });
+  $('#demoN', el).addEventListener('click', () => { const tp = demoTopic(); $('#paste', el).value = t('notesT') + ': ' + tx(tp.t) + '\n\n' + tp.src.map(s => tx(s.f)).join('\n\n'); });
+  render();
+}
+
+function pageModes(el) {
+  el.innerHTML = '<div class="wrap"><div class="ph rv">' + sh(t('modesT'), 0, 'h1') + '<p class="lead">' + esc(t('modesP')) + '</p></div>' +
+    '<div class="actbar rv" style="--i:1;margin:0 0 1.4rem"><b>' + esc(t('active')) + ':</b><span class="v">' + esc(matLabel()) + '</span><span class="aist"></span><a class="btn" href="#/material">' + esc(t('changeMat')) + '</a></div>' +
+    '<div class="cards">' + ORDER.map((id, i) => { const m = MODES[id], href = id === 'progress' ? '#/progress' : '#/mode/' + id;
+      return '<article class="card mc rv" style="--i:' + (i + 2) + '"><div class="mt"><span class="ic">' + icon(m.ic) + '</span><button type="button" class="ib" data-info="' + id + '" aria-label="' + esc(t('infoH') + ' — ' + tx(m.t)) + '"><span>i</span></button></div><h3>' + esc(tx(m.t)) + '</h3><p>' + esc(tx(m.d)) + '</p><div class="ft2"><a class="btn" href="' + href + '">' + esc(t('start')) + icon('ir') + '</a></div></article>'; }).join('') + '</div></div>';
+  setAIStatus();
+}
+
+function pageMode(el, r) {
+  const id = r.id, m = MODES[id];
+  el.innerHTML = '<div class="wrap"><div class="ph rv"><div class="xh"><span class="ic">' + icon(m.ic) + '</span><h1>' + esc(tx(m.t)) + '</h1><button type="button" class="ib" data-info="' + id + '" aria-label="' + esc(t('infoH')) + '"><span>i</span></button></div>' +
+    '<div class="xmeta"><span class="tag">' + esc(matLabel()) + '</span><span class="aist"></span><a href="#/material" class="note">' + esc(t('changeMat')) + '</a></div>' +
+    '</div><div class="xbody rv" style="--i:1" id="xb"></div></div>';
+  setAIStatus();
+  const box = $('#xb', el);
+  // start after the page is attached to the stage (navigate → swap runs synchronously right after this)
+  Promise.resolve().then(() => ({ socratic: b => modeChat(b, 'socratic'), case: b => modeChat(b, 'case'), feynman: modeFeynman, diag: b => modeTest(b, 'diag'), quiz: b => modeTest(b, 'quiz'), peer: modePeer, flash: modeFlash })[id](box));
+}
+
+/* ===================== MODES ===================== */
+function msgEl(m) {
+  const w = document.createElement('div'); w.className = 'msg ' + (m.who === 'ai' ? 'ai' : 'me');
+  if (m.who === 'ai') { const a = document.createElement('span'); a.className = 'ta'; a.innerHTML = icon('lg-icon'); w.append(a); }
+  const b = document.createElement('div'); b.className = 'bub'; const p = document.createElement('p'); p.textContent = m.text; b.append(p);
+  if (m.who === 'ai') {
+    const f = document.createElement('div'); f.className = 'meta';
+    const tags = [m.demo ? ['d', t('demoBadge')] : m.verified ? ['v', '✓ ' + t('verified')] : ['u', t('unverified')]]; if (m.notIn) tags.push(['n', t('notIn')]);
+    tags.forEach(([c, s]) => { const e = document.createElement('span'); e.className = 'tag ' + c; e.textContent = s; f.append(e); });
+    if (m.flagged && m.flagged.length) { const d = document.createElement('details'), s = document.createElement('summary'); s.textContent = '⚠ ' + t('flagged') + ' (' + m.flagged.length + ')'; d.append(s); const u = document.createElement('ul'); u.className = 'fl'; m.flagged.forEach(x => { const li = document.createElement('li'); li.textContent = x; u.append(li); }); d.append(u); f.append(d); }
+    const r = refsEl(m.refs); if (r) f.append(r); b.append(f);
+  }
+  w.append(b); return w;
+}
+function demoRefs(tp, cs) {
+  if (!cs || !cs.length) return [];
+  if (mat.kind === 'own' && !aiOn()) { const out = []; cs.forEach(c => { const j = (mat.chunks || []).findIndex(x => tp.fc[c].re.test(x.text.toLowerCase())); if (j >= 0) out.push({ ref: mat.chunks[j].id }); }); return out; }
+  return [...new Set(cs.flatMap(c => tp.fc[c].src))].map(id => ({ ref: id }));
+}
+
+function modeChat(box, kind) {
+  const tp = demoTopic(), S = { msgs: [], step: 0, busy: false, done: false, answered: false, caseText: '', caseDemo: false, caseIdx: Math.floor(Math.random() * tp.cases.length) };
+  box.innerHTML = (kind === 'case' ? '<div class="case frame"><div class="case-h"><b>' + esc(t('caseLbl')) + '</b><span class="tag d" id="cDemo" hidden>' + esc(t('demoBadge')) + '</span></div><p id="caseTxt"></p></div>' : '') +
+    '<div class="chat" id="chat" aria-live="polite"></div><form class="comp" id="comp"><label class="sr" for="msg">' + esc(t(kind === 'case' ? 'casePh' : 'msgPh')) + '</label><textarea id="msg" rows="1" placeholder="' + esc(t(kind === 'case' ? 'casePh' : 'msgPh')) + '"></textarea><button class="btn" id="sendB">' + esc(t('send')) + '</button></form>' +
+    '<div class="sact"><button type="button" class="btn2" id="finB"></button>' + (kind === 'case' ? '<button type="button" class="btn3" id="ncB">' + esc(t('newCase')) + '</button>' : '') + '</div>';
+  const chat = $('#chat', box), ta = $('#msg', box);
+  const busy = () => { $('#sendB', box).disabled = S.busy; ta.disabled = S.busy; const f = $('#finB', box); f.textContent = S.done ? t('finished') : t('finish'); f.disabled = S.done || S.busy; const n = $('#ncB', box); if (n) n.disabled = S.busy; };
+  const draw = () => { chat.textContent = ''; S.msgs.forEach(m => chat.append(msgEl(m))); const l = chat.lastElementChild; if (l && S.msgs.length > 1) l.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' }); };
+  const demoTurn = () => kind === 'case' ? { text: tx(CASEQ[Math.min(S.step++, CASEQ.length - 1)]), refs: [], demo: true }
+    : (s => ({ text: tx(s.q), refs: demoRefs(tp, s.c), demo: true }))(tp.soc[Math.min(S.step++, tp.soc.length - 1)]);
+  async function tutor(opening) {
+    S.busy = true; busy(); const chk = checker(chat); let m = null;
+    if (aiOn()) { try { m = await aiRun('tutor', { mode: kind, lang: L, material: matPayload(), msgs: S.msgs, caseText: S.caseText, opening }, chk); } catch (e) { aiFail(e); m = null; } }
+    if (!box.isConnected) return;
+    if (!m) { await chk.demo(); m = demoTurn(); await chk.done('demo'); } else await chk.done(m.verified ? 'ok' : 'plain');
+    if (!box.isConnected) return;
+    S.msgs.push(Object.assign({ who: 'ai' }, m)); S.busy = false; draw(); busy();
+  }
+  async function newCase() {
+    if (S.busy) return; S.msgs = []; S.step = 0; S.answered = false; S.done = false; S.caseText = ''; S.caseDemo = false; draw();
+    const ct = $('#caseTxt', box); ct.innerHTML = '<span class="spin"></span> ' + esc(t('loading')); S.busy = true; busy();
+    if (aiOn()) { try { const r = await aiRun('caseGen', { lang: L, material: matPayload() }, null); S.caseText = r.case; } catch (e) { aiFail(e); } }
+    if (!box.isConnected) return;
+    if (!S.caseText) { S.caseText = tx(tp.cases[S.caseIdx++ % tp.cases.length]); S.caseDemo = true; }
+    ct.textContent = S.caseText; $('#cDemo', box).hidden = !S.caseDemo; S.busy = false; busy(); ta.focus();
+  }
+  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 180) + 'px'; });
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) { e.preventDefault(); $('#comp', box).requestSubmit(); } });
+  $('#comp', box).addEventListener('submit', e => { e.preventDefault(); const v = ta.value.trim(); if (!v || S.busy) return; ta.value = ''; ta.style.height = 'auto'; S.msgs.push({ who: 'me', text: v }); S.answered = true; draw(); tutor(false); });
+  $('#finB', box).addEventListener('click', () => { if (!S.answered) { toast(t('needAnswer')); return; } S.done = true; completeDay(kind); busy(); });
+  if (kind === 'case') { $('#ncB', box).addEventListener('click', newCase); newCase(); } else { busy(); tutor(true); }
+}
+
+/* ----- Diagnostic & Quiz share one question pool ----- */
+function demoPool(tp) { return tp.pool.map(p => ({ q: tx(p.q), options: Array.isArray(p.o) ? p.o : tx(p.o), answer: p.a, sid: p.s, sub: tx(tp.subs[p.s]), level: p.l, why: tx(p.w), ref: p.r, demo: true })); }
+async function loadGen(task, box, payloadExtra) {
+  const tp = demoTopic();
+  if (!aiOn()) return { demo: true, data: null, tp };
+  const key = 'gen:' + matKey() + ':' + task + ':' + L, c = Store.get(key, null);
+  if (c) return { demo: false, data: c, tp };
+  const chk = checker(box);
+  try { const r = await aiRun(task, Object.assign({ lang: L, material: matPayload() }, payloadExtra || {}), chk); await chk.done(r.verified ? 'ok' : 'plain'); chk.remove(); Store.set(key, r); return { demo: false, data: r, tp }; }
+  catch (e) { chk.remove(); aiFail(e); return { demo: true, data: null, tp }; }
+}
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+function optsHTML(q) { return '<div class="opts">' + q.options.map((o, i) => '<button type="button" class="opt" data-o="' + i + '"><span class="k">' + String.fromCharCode(65 + i) + '</span><span>' + esc(o) + '</span></button>').join('') + '</div>'; }
+
+function modeTest(box, kind) {
+  const isDiag = kind === 'diag', N = isDiag ? 5 : 6;
+  let pool = [], qs = [], answers = [], i = 0, lvl = 2, used = new Set();
+  const intro = () => {
+    box.innerHTML = '<div class="card frame"><p class="lead" style="margin:0 0 1rem">' + esc(isDiag ? t('dIntro') : t('qIntro', { n: N })) + '</p><div class="row"><button type="button" class="btn big" id="go">' + esc(t('start')) + icon('ir') + '</button>' + (aiOn() ? '<button type="button" class="btn3" id="regen">' + esc(t('newQs')) + '</button>' : '') + '</div></div>';
+    $('#go', box).onclick = start;
+    const rg = $('#regen', box); if (rg) rg.onclick = () => { Store.set('gen:' + matKey() + ':pool:' + L, null); toast(t('loading')); start(); };
+  };
+  async function start() {
+    box.innerHTML = '<div id="ld"></div>';
+    const g = await loadGen('pool', $('#ld', box)); if (!box.isConnected) return;
+    pool = g.demo ? demoPool(g.tp) : (g.data.questions || []).map(q => Object.assign({}, q));
+    if (pool.length < 3) pool = demoPool(g.tp);
+    answers = []; i = 0; lvl = 2; used = new Set();
+    qs = isDiag ? [] : (() => { const sh = shuffle(pool), bySub = {}, out = []; sh.forEach(q => { (bySub[q.sid || q.sub] = bySub[q.sid || q.sub] || []).push(q); }); const groups = Object.values(bySub); for (let r = 0; out.length < Math.min(N, sh.length); r++) groups.forEach(gq => { if (gq[r] && out.length < N) out.push(gq[r]); }); return out; })();
+    ask();
+  }
+  const pickDiag = () => { for (const d of [0, 1, -1, 2, -2]) { const c = pool.filter((q, k) => !used.has(k) && q.level === lvl + d); if (c.length) { const q = c[Math.floor(Math.random() * c.length)]; used.add(pool.indexOf(q)); return q; } } return null; };
+  function ask() {
+    const q = isDiag ? pickDiag() : qs[i]; const total = isDiag ? N : qs.length;
+    if (!q || i >= total) return result();
+    const dots = isDiag ? '<span class="lvl" title="' + esc(t('dLevel')) + '">' + esc(t('dLevel')) + ': ' + [1, 2, 3].map(k => '<i class="' + (k <= q.level ? 'on' : '') + '"></i>').join('') + '</span>' : '';
+    box.innerHTML = '<div class="card qbox"><div class="qtop"><span>' + esc(isDiag ? t('dQ', { i: i + 1 }) : (i + 1) + ' / ' + total) + '</span><span class="pbar"><i style="width:' + (i / total * 100) + '%"></i></span>' + dots + '</div><p class="qq"></p>' + optsHTML(q) + '<div id="fb"></div></div>';
+    $('.qq', box).textContent = q.q;
+    $$('.opt', box).forEach(b => b.onclick = () => answer(q, +b.dataset.o));
+    $('.opt', box).focus();
+  }
+  function answer(q, k) {
+    const ok = k === q.answer; answers.push({ q, k, ok, level: q.level });
+    $$('.opt', box).forEach(b => { b.disabled = true; const o = +b.dataset.o; if (o === q.answer) b.classList.add('right'); else if (o === k) b.classList.add('bad'); });
+    addSub(q, ok); if (!ok) addMistake(q, k, kind);
+    const fb = $('#fb', box); fb.innerHTML = '<div class="fbk"><p><b class="' + (ok ? 'ok' : 'no') + '">' + esc(ok ? t('correct') : t('wrong')) + '</b> ' + (ok ? '' : esc(t('rightIs')) + ' <b>' + esc(q.options[q.answer]) + '</b>') + '</p><p class="note" style="margin-top:.3rem"></p><div class="meta"></div></div><div class="sact"><button type="button" class="btn" id="nx">' + esc(t('next')) + icon('ir') + '</button></div>';
+    $('.fbk .note', fb).textContent = q.why || ''; const r = refsEl([q.ref]); if (r) $('.fbk .meta', fb).append(r);
+    if (isDiag) lvl = ok ? Math.min(3, lvl + 1) : Math.max(1, lvl - 1);
+    i++; $('#nx', box).onclick = ask; $('#nx', box).focus();
+  }
+  function result() {
+    const c = answers.filter(a => a.ok).length, n = answers.length, subs = {};
+    answers.forEach(a => { const k = a.q.sid || a.q.sub; const x = subs[k] = subs[k] || { name: a.q.sub, c: 0, t: 0 }; x.t++; if (a.ok) x.c++; });
+    const list = Object.values(subs).sort((a, b) => a.c / a.t - b.c / b.t), weak = list.find(s => s.c / s.t < 0.67);
+    const bars = '<div class="bars">' + list.map(s => { const p = Math.round(s.c / s.t * 100); return '<div class="bar ' + (p < 50 ? 'weak' : p < 80 ? 'mid' : '') + '"><span>' + esc(s.name) + '</span><span class="tr"><i data-w="' + p + '"></i></span><b>' + p + '%</b></div>'; }).join('') + '</div>';
+    let head;
+    if (isDiag) {
+      const level = answers.length ? lvl : 1; prog.diag[contentKey()] = { level, date: Date.now() }; saveProg();
+      head = '<div class="score"><div><p class="note">' + esc(t('dResLvl')) + '</p><p class="lvlb">' + esc(t('lv' + level)) + ' <span class="lvl">' + [1, 2, 3].map(k => '<i class="' + (k <= level ? 'on' : '') + '"></i>').join('') + '</span></p><p class="note">' + esc(t('qRes', { c, n })) + '</p></div></div>' +
+        '<div><h3 style="font-size:1.05rem;margin-bottom:.4rem">' + esc(t('dPath')) + '</h3><div class="path">' + answers.map((a, k) => '<span class="pt ' + (a.ok ? '' : 'no') + '"><i style="height:' + (a.level * 1.3) + 'rem"></i>' + (k + 1) + '</span>').join('') + '</div></div>';
+    } else head = '<div class="score"><span class="ring" style="--p:' + Math.round(c / Math.max(n, 1) * 100) + '"><span>' + c + '/' + n + '</span></span><div><h3>' + esc(t('qRes', { c, n })) + '</h3><p class="note">' + esc(weak ? t('qWeak', { s: weak.name }) : t('qAllGood')) + '</p></div></div>';
+    const wrongs = prog.mistakes.filter(m => m.key === contentKey() && !m.carded && Date.now() - m.date < 3600000 && m.mode === kind);
+    box.innerHTML = '<div class="card frame res">' + head + '<div><h3 style="font-size:1.05rem;margin-bottom:.6rem">' + esc(isDiag ? t('dResT') : t('qScale')) + '</h3>' + bars + '</div>' +
+      '<div><h3 style="font-size:1.05rem;margin-bottom:.4rem">' + esc(t('dRec')) + '</h3><p>' + esc(weak ? t('recWeak', { s: weak.name }) : t('recGood')) + '</p><div class="sact"><a class="btn2" href="' + (weak ? '#/mode/flash' : '#/mode/socratic') + '">' + esc(tx(MODES[weak ? 'flash' : 'socratic'].t)) + icon('ir') + '</a>' +
+      (wrongs.length ? '<button type="button" class="btn2" id="toC">' + esc(t('qToCards')) + ' (' + wrongs.length + ')</button>' : '') + '<button type="button" class="btn3" id="again">' + esc(t('again')) + '</button></div></div></div>';
+    requestAnimationFrame(() => $$('.tr i', box).forEach(x => { x.style.width = x.dataset.w + '%'; }));
+    const tc = $('#toC', box); if (tc) tc.onclick = () => { let k = 0; wrongs.forEach(m => { if (mistakeToCard(m)) k++; }); toast(t('qCarded', { n: k })); tc.disabled = true; };
+    $('#again', box).onclick = intro;
+    completeDay(kind);
+  }
+  intro();
+}
+
+/* ----- Peer Instruction ----- */
+function modePeer(box) {
+  const tp = demoTopic(); let q = null, demo = true, P = {};
+  const steps = n => '<div class="psteps">' + ['pS1', 'pS2', 'pS3'].map((k, i) => '<span class="' + (i + 1 === n ? 'on' : i + 1 < n ? 'done' : '') + '">' + (i + 1 < n ? '✓ ' : (i + 1) + '. ') + esc(t(k)) + '</span>').join('') + '</div>';
+  async function load() {
+    box.innerHTML = '<div id="ld"></div>';
+    const g = await loadGen('peerQ', $('#ld', box)); if (!box.isConnected) return;
+    if (g.demo) { const p = g.tp.peer; q = { q: tx(p.q), options: tx(p.o), answer: p.a, why: tx(p.why), ref: p.r, ctr: p.ctr }; demo = true; } else { q = g.data; demo = false; }
+    P = { choice1: -1, reason1: '', counter: '', choice2: -1, reason2: '' }; step1();
+  }
+  const pick = (cur, sel) => { $$('.opt', box).forEach(b => { b.setAttribute('aria-pressed', +b.dataset.o === sel); }); return sel; };
+  function step1() {
+    box.innerHTML = steps(1) + '<div class="card qbox"><p class="qq"></p>' + optsHTML(q) + '<label class="note" for="r1" style="display:block;margin:1rem 0 .4rem">' + esc(t('pReason')) + '</label><textarea class="field" id="r1" rows="3"></textarea><div class="sact"><button type="button" class="btn" id="s1">' + esc(t('pSend')) + '</button></div></div><div class="chat" id="pc"></div>';
+    $('.qq', box).textContent = q.q;
+    $$('.opt', box).forEach(b => b.onclick = () => { P.choice1 = pick(P.choice1, +b.dataset.o); });
+    $('#s1', box).onclick = async () => {
+      if (P.choice1 < 0) { toast(t('pickOne')); return; }
+      P.reason1 = $('#r1', box).value.trim(); $('#s1', box).disabled = true; $$('.opt', box).forEach(b => { b.disabled = true; });
+      const chat = $('#pc', box); chat.append(msgEl({ who: 'me', text: String.fromCharCode(65 + P.choice1) + ') ' + q.options[P.choice1] + (P.reason1 ? '\n' + P.reason1 : '') }));
+      const chk = checker(chat); let m = null;
+      if (!demo && aiOn()) { try { m = await aiRun('peerCounter', { lang: L, material: matPayload(), peer: Object.assign({ q: q.q, options: q.options, answer: q.answer }, P) }, chk); } catch (e) { aiFail(e); } }
+      if (!box.isConnected) return;
+      if (!m) { await chk.demo(); m = { text: tx((q.ctr || tp.peer.ctr)[P.choice1] || tp.peer.ctr[0]), refs: [], demo: true }; await chk.done('demo'); } else await chk.done(m.verified ? 'ok' : 'plain');
+      chk.remove(); P.counter = m.text; chat.append(msgEl(Object.assign({ who: 'ai' }, m))); step2(chat);
+    };
+  }
+  function step2(chat) {
+    $('.psteps', box).outerHTML = steps(2);
+    const card = document.createElement('div'); card.className = 'card qbox'; card.style.marginTop = '1rem';
+    card.innerHTML = '<p style="font-weight:600;margin-bottom:.8rem"></p>' + optsHTML(q) + '<label class="note" for="r2" style="display:block;margin:1rem 0 .4rem">' + esc(t('pReason')) + '</label><textarea class="field" id="r2" rows="3"></textarea><div class="sact"><button type="button" class="btn" id="s2">' + esc(t('pFinal')) + '</button></div>';
+    $('p', card).textContent = t('pRe'); chat.after(card);
+    P.choice2 = P.choice1; $$('.opt', card).forEach(b => { b.setAttribute('aria-pressed', +b.dataset.o === P.choice2); b.onclick = () => { P.choice2 = +b.dataset.o; $$('.opt', card).forEach(x => x.setAttribute('aria-pressed', +x.dataset.o === P.choice2)); }; });
+    card.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+    $('#s2', card).onclick = async () => {
+      P.reason2 = $('#r2', card).value.trim(); $('#s2', card).disabled = true; $$('.opt', card).forEach(b => { b.disabled = true; });
+      const ok = P.choice2 === q.answer, kept = P.choice2 === P.choice1;
+      const chk = checker(card); let m = null;
+      if (!demo && aiOn()) { try { m = await aiRun('peerFinal', { lang: L, material: matPayload(), peer: Object.assign({ q: q.q, options: q.options, answer: q.answer }, P) }, chk); } catch (e) { aiFail(e); } }
+      if (!box.isConnected) return;
+      if (!m) { await chk.demo(); m = { text: q.why, refs: [{ ref: q.ref }], demo: true }; await chk.done('demo'); } else await chk.done(m.verified ? 'ok' : 'plain');
+      chk.remove();
+      $$('.opt', card).forEach(b => { const o = +b.dataset.o; if (o === q.answer) b.classList.add('right'); else if (o === P.choice2) b.classList.add('bad'); });
+      if (!ok) addMistake(q, P.choice2, 'peer');
+      $('.psteps', box).outerHTML = steps(3);
+      const res = document.createElement('div'); res.className = 'fbk'; res.innerHTML = '<p><b class="' + (ok ? 'ok' : 'no') + '"></b> · <span></span></p><div class="chat"></div><div class="sact"><button type="button" class="btn2" id="pn">' + esc(t('pNew')) + '</button></div>';
+      $('b', res).textContent = ok ? t('pRight') : t('pWrongF'); $('p span', res).textContent = kept ? t('pKept') : t('pChanged');
+      $('.chat', res).append(msgEl(Object.assign({ who: 'ai' }, m))); card.append(res);
+      $('#pn', res).onclick = () => { if (!demo) Store.set('gen:' + matKey() + ':peerQ:' + L, null); load(); };
+      completeDay('peer');
+    };
+  }
+  load();
+}
+
+/* ----- Flashcards with spaced repetition ----- */
+function modeFlash(box) {
+  let deck = [], queue = [], cur = null, reviewed = 0, counted = false;
+  const IV = { h: 60e3, m: 864e5, e: 4 * 864e5 };
+  function nextDue() { const ds = deck.map(c => (prog.srs[c.id] || {}).due || 0).filter(d => d > Date.now()); return ds.length ? Math.min(...ds) : 0; }
+  const fmt = ms => { const d = new Date(ms), now = new Date(); const sameDay = d.toDateString() === now.toDateString(); return (sameDay ? '' : d.toLocaleDateString(L === 'kk' ? 'kk-KZ' : L === 'ru' ? 'ru-RU' : 'en-GB', { day: 'numeric', month: 'short' }) + ', ') + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+  async function load() {
+    box.innerHTML = '<div id="ld"></div>';
+    const g = await loadGen('cards', $('#ld', box), { n: 8 }); if (!box.isConnected) return;
+    const key = contentKey();
+    const base = g.demo ? g.tp.cards.map((c, i) => ({ id: 'd:' + g.tp.id + ':' + i, f: tx(c.f), b: tx(c.b), ref: c.r })) : (g.data.cards || []).map((c, i) => ({ id: 'g:' + matKey() + ':' + i, f: c.front, b: c.back, ref: c.ref }));
+    deck = base.concat(prog.ucards.filter(u => u.key === key).map(u => ({ id: u.id, f: u.f, b: u.b, ref: u.ref, mine: true })));
+    queue = deck.filter(c => !prog.srs[c.id] || prog.srs[c.id].due <= Date.now()); show();
+  }
+  function show() {
+    cur = queue.shift();
+    if (!cur) {
+      const nd = nextDue();
+      box.innerHTML = '<div class="card frame" style="text-align:center"><p class="qq">' + esc(reviewed ? t('fcDone', { n: reviewed }) : t('fcEmpty')) + '</p><p class="note">' + esc(t('fcDeck', { n: deck.length })) + (nd ? ' · ' + esc(t('fcNext', { t: fmt(nd) })) : '') + '</p><div class="sact" style="justify-content:center"><button type="button" class="btn2" id="all">' + esc(t('fcAll')) + '</button><a class="btn3" href="#/progress">' + esc(t('schedT')) + '</a></div></div>';
+      $('#all', box).onclick = () => { queue = shuffle(deck); show(); };
+      if (reviewed && !counted) { counted = true; completeDay('flash'); }
+      return;
+    }
+    box.innerHTML = '<div class="qtop"><span>' + esc(t('fcDue', { n: queue.length + 1 })) + '</span><span class="note">' + esc(t('fcFlip')) + '</span></div>' +
+      '<div class="fcwrap"><button type="button" class="fcard" id="fc" aria-pressed="false"><span class="face fr"><span class="k">' + esc(cur.mine ? t('fcMine') : t('fcQ')) + '</span><span class="tx"></span></span><span class="face bk"><span class="k">' + esc(t('fcA')) + '</span><span class="tx"></span><span class="src"></span></span></button></div>' +
+      '<div class="srs" id="srs" hidden><button type="button" class="btn3 h" data-r="h">' + esc(t('fcHard')) + '</button><button type="button" class="btn3 m" data-r="m">' + esc(t('fcMid')) + '</button><button type="button" class="btn3 e" data-r="e">' + esc(t('fcEasy')) + '</button></div>';
+    $('.fr .tx', box).textContent = cur.f; $('.bk .tx', box).textContent = cur.b;
+    const rr = resolveRef(cur.ref); if (rr) $('.bk .src', box).textContent = rr.lab + ' · ' + cut(rr.title, 50);
+    const fc = $('#fc', box);
+    const flip = () => { fc.classList.toggle('flip'); fc.setAttribute('aria-pressed', fc.classList.contains('flip')); $('#srs', box).hidden = false; };
+    fc.onclick = flip; fc.focus();
+    $$('#srs button', box).forEach(b => b.onclick = () => rate(b.dataset.r));
+  }
+  function rate(r) {
+    const s = prog.srs[cur.id] || { iv: 0 };
+    s.iv = r === 'h' ? IV.h : r === 'm' ? IV.m : Math.max(IV.e, s.iv >= IV.e ? s.iv * 2 : IV.e);
+    s.due = Date.now() + s.iv; prog.srs[cur.id] = s; saveProg(); reviewed++;
+    if (r === 'h') queue.push(cur);
+    show();
+  }
+  load();
+}
+
+/* ----- Recall / Feynman (with microphone) ----- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let micOn = false, micKind = '', rec = null, micBase = '', dFin = '';
+function setFT(v) { const ta = $('#ftext'); if (ta) ta.value = v; }
+function wireDict() { try { DICT.onPartial(({ text }) => { if (micOn && micKind === 'd') setFT(micBase + dFin + text); }); DICT.onFinal(({ text }) => { if (micOn && micKind === 'd') { dFin += text + ' '; setFT(micBase + dFin); } }); DICT.onState(({ state }) => { if (state !== 'listening' && micKind === 'd' && micOn) { micOn = false; renderMic(); } }); } catch (e) {} renderMic(); }
+function renderMic() { const b = $('#micB'); if (!b) return; const ok = !!DICT || !!SR; b.hidden = !ok; $('#micNote').textContent = ok ? '' : t('micNA'); $('span', b).textContent = micOn ? t('micStop') : t('mic'); b.classList.toggle('rec', micOn); b.setAttribute('aria-pressed', micOn); }
+function stopMic() { if (!micOn) return; micOn = false; try { if (micKind === 'd' && DICT) DICT.stop().catch(() => {}); else if (rec) rec.stop(); } catch (e) {} renderMic(); }
+function toggleMic() {
+  if (micOn) { stopMic(); return; }
+  const ta = $('#ftext'); micBase = ta && ta.value.trim() ? ta.value.trimEnd() + ' ' : ''; dFin = '';
+  if (DICT) { let p; try { p = DICT.start(); } catch (e) { p = Promise.reject(e); } micOn = true; micKind = 'd'; renderMic(); Promise.resolve(p).catch(e => { micOn = false; if (e && e.code === 'not_granted') DICT = null; renderMic(); if (!SR) toast(t('micNA')); }); return; }
+  if (SR) { try { rec = new SR(); rec.lang = { kk: 'kk-KZ', ru: 'ru-RU', en: 'en-US' }[L]; rec.interimResults = true; rec.continuous = true;
+    rec.onresult = e => { let f = '', i = ''; for (let k = 0; k < e.results.length; k++) { const r = e.results[k]; if (r.isFinal) f += r[0].transcript + ' '; else i += r[0].transcript; } setFT(micBase + f + i); };
+    rec.onerror = () => { micOn = false; renderMic(); toast(t('micNA')); }; rec.onend = () => { micOn = false; renderMic(); }; rec.start(); micOn = true; micKind = 'w'; renderMic(); } catch (e) { micOn = false; toast(t('micNA')); } return; }
+  toast(t('micNA'));
+}
+function modeFeynman(box) {
+  const tp = demoTopic(), pre = !aiOn() || mat.kind === 'demo';
+  const F = { asp: pre ? tp.asp[0].id : null, cust: '', text: '', res: null };
+  const aspName = () => F.cust.trim() || (F.asp ? tx(tp.asp.find(a => a.id === F.asp).t) : t('fGeneral'));
+  function form() {
+    box.innerHTML = '<h3 style="margin:.4rem 0 .7rem">' + esc(t('fStep1')) + '</h3>' + (pre ? '<div class="chips" style="margin-bottom:.7rem">' + tp.asp.map(a => '<button type="button" class="chip" data-asp="' + a.id + '" aria-pressed="' + (F.asp === a.id && !F.cust.trim()) + '">' + esc(tx(a.t)) + '</button>').join('') + '</div>' : '') +
+      '<label class="sr" for="fcust">' + esc(t('fCustomPh')) + '</label><input class="field" id="fcust" type="text" placeholder="' + esc(t('fCustomPh')) + '">' +
+      '<h3 style="margin:1.4rem 0 .6rem">' + esc(t('fStep2')) + '</h3><p class="hn">' + icon('ie') + esc(t('fHide')) + '</p><label class="sr" for="ftext">' + esc(t('fPh')) + '</label><textarea class="field" id="ftext" rows="7" placeholder="' + esc(t('fPh')) + '"></textarea>' +
+      '<div class="row" style="margin-top:.7rem"><button type="button" class="btn2 mic" id="micB" hidden>' + icon('i7') + '<span></span></button><span class="note" id="micNote" style="flex:1 1 12rem"></span><button type="button" class="btn" id="fChk">' + esc(t('check')) + '</button></div><div id="fst"></div>';
+    $('#fcust', box).value = F.cust; $('#ftext', box).value = F.text;
+    $$('[data-asp]', box).forEach(c => c.onclick = () => { F.asp = c.dataset.asp; F.cust = ''; $('#fcust', box).value = ''; $$('[data-asp]', box).forEach(x => x.setAttribute('aria-pressed', x === c)); });
+    $('#fcust', box).oninput = e => { F.cust = e.target.value; $$('[data-asp]', box).forEach(x => x.setAttribute('aria-pressed', !F.cust.trim() && x.dataset.asp === F.asp)); };
+    $('#ftext', box).oninput = e => { F.text = e.target.value; };
+    $('#micB', box).onclick = toggleMic; $('#fChk', box).onclick = check; renderMic();
+  }
+  function demoFeyn(txt) {
+    const low = txt.toLowerCase(), a = F.cust.trim() ? null : tp.asp.find(x => x.id === F.asp), cs = a ? a.c : Object.keys(tp.fc), good = [], miss = [];
+    cs.forEach(c => (tp.fc[c].re.test(low) ? good : miss).push(c));
+    const wrong = (tp.wrongs || []).filter(w => w.re.test(low) && !(w.no && w.no.test(low))).map(w => ({ text: tx(w.t), refs: w.c ? demoRefs(tp, [w.c]) : [] }));
+    const imp = [];
+    if (txt.split(/\s+/).length < 25) imp.push(tx(FT.short)); if (!CAUSE.test(low)) imp.push(tx(FT.cause));
+    if (miss.length) { const x = tx(tp.fc[miss[0]].t); imp.push(tx(FT.add).replace('{x}', x.charAt(0).toLowerCase() + x.slice(1))); }
+    if (!imp.length) imp.push(tx(FT.great));
+    const mp = c => ({ text: tx(tp.fc[c].t), refs: demoRefs(tp, [c]) });
+    return { demo: true, good: good.map(mp), miss: miss.map(mp), wrong, imp, q: tx(tp.fq) };
+  }
+  async function check() {
+    const txt = ($('#ftext', box).value || '').trim(); if (txt.split(/\s+/).filter(Boolean).length < 4) { toast(t('fEmpty')); return; }
+    stopMic(); F.text = txt; $('#fChk', box).disabled = true;
+    const chk = checker($('#fst', box)); let r = null;
+    if (aiOn()) { try { r = await aiRun('feynman', { lang: L, material: matPayload(), aspect: aspName(), text: txt }, chk); } catch (e) { aiFail(e); r = null; } }
+    if (!box.isConnected) return;
+    if (!r) { await chk.demo(); r = demoFeyn(txt); await chk.done('demo'); } else await chk.done(r.verified ? 'ok' : 'plain');
+    F.res = r; completeDay('feynman'); result();
+  }
+  const items = arr => arr.length ? '<ul>' + arr.map(i => '<li>' + esc(i.text) + refChips(i.refs) + '</li>').join('') + '</ul>' : '<ul><li>' + esc(t('fNone')) + '</li></ul>';
+  function result() {
+    const r = F.res, tag = r.demo ? '<span class="tag d">' + esc(t('demoBadge')) + '</span>' : r.verified ? '<span class="tag v">✓ ' + esc(t('verified')) + '</span>' : '<span class="tag u">' + esc(t('unverified')) + '</span>';
+    box.innerHTML = '<h3 style="margin:.4rem 0 .5rem">' + esc(aspName()) + '</h3><div class="meta" style="margin:0 0 .8rem">' + tag + '</div><details class="fb"><summary>' + esc(t('fYour')) + '</summary><p style="white-space:pre-wrap;margin-top:.4rem" id="yt"></p></details>' +
+      '<div class="fres"><div class="fb g"><h4>✓ ' + esc(t('fGood')) + '</h4>' + items(r.good) + '</div><div class="fb m"><h4>' + esc(t('fMiss')) + '</h4>' + items(r.miss) + '</div>' + (r.wrong && r.wrong.length ? '<div class="fb w"><h4>' + esc(t('fWrong')) + '</h4>' + items(r.wrong) + '</div>' : '') +
+      '<div class="fb"><h4>' + esc(t('fImp')) + '</h4><ul>' + r.imp.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></div>' + (r.q ? '<div class="fb"><h4>' + esc(t('fNext')) + '</h4><p style="font-weight:600" id="fq"></p></div>' : '') +
+      (r.flagged && r.flagged.length ? '<div class="fb w"><h4>⚠ ' + esc(t('flagged')) + '</h4><ul>' + r.flagged.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></div>' : '') + '</div><div class="meta" id="fr"></div>' +
+      '<div class="sact"><button type="button" class="btn2" id="fa">' + esc(t('fAgain')) + '</button><button type="button" class="btn3" disabled>' + esc(t('finished')) + '</button></div>';
+    $('#yt', box).textContent = F.text; const q = $('#fq', box); if (q) q.textContent = r.q;
+    const all = [].concat(r.good, r.miss, r.wrong || []).flatMap(i => i.refs || []).concat(r.refs || []); const re = refsEl(all); if (re) $('#fr', box).append(re);
+    $('#fa', box).onclick = () => { F.res = null; form(); };
+  }
+  form();
+}
+
+/* ===================== PROGRESS PAGE ===================== */
+let calY = new Date().getFullYear(), calMo = new Date().getMonth();
+function pageProgress(el) {
+  const accBar = Auth.server ? (Auth.user ? '<p class="note rv" style="margin:-.4rem 0 1.2rem">✓ ' + esc(t('syncOn')) + '</p>' : '<div class="riskb rv" style="background:var(--tq3);border-color:var(--tq2);margin:0 0 1.2rem">' + icon('iu') + '<p>' + esc(t('saveProg')) + '</p><button type="button" class="btn" data-acc>' + esc(t('login')) + '</button></div>') : '';
+  el.innerHTML = '<div class="wrap"><div class="ph rv">' + sh(t('prT'), 0, 'h1') + '<p class="lead">' + esc(t('prP')) + '</p></div>' + accBar + '<div class="pgrid">' +
+    '<section class="card frame rv" style="--i:1">' + sh(t('streakT'), 100, 'h2') + '<div class="bigs"><span class="bigf" id="bigF">' + icon('fl') + '</span><div><b id="bigN"></b><span id="bigL"></span></div></div><p id="tdy" style="font-weight:500"></p><div id="rk"></div><div class="kv"><div><small>' + esc(t('best')) + '</small><b id="bestV"></b></div></div></section>' +
+    '<section class="card rv" style="--i:2"><div class="calh"><button type="button" id="cp" aria-label="' + esc(t('prevM')) + '">' + icon('ia') + '</button><b id="calT"></b><button type="button" id="cn" aria-label="' + esc(t('nextM')) + '"><svg aria-hidden="true" style="transform:scaleX(-1)"><use href="#ia"/></svg></button></div><div class="cal" id="cal"></div><p class="note" style="margin-top:.6rem">' + esc(t('calNote')) + '</p></section>' +
+    '<section class="card rv" style="--i:3">' + sh(t('weakT'), 200, 'h2') + '<div id="weak"></div></section>' +
+    '<section class="card rv" style="--i:4">' + sh(t('schedT'), 300, 'h2') + '<div id="sched"></div></section>' +
+    '<section class="card rv" style="--i:5;grid-column:1/-1">' + sh(t('mistT'), 400, 'h2') + '<div id="mist"></div></section>' +
+    '<section class="card rv" style="--i:6;grid-column:1/-1">' + sh(t('statsT'), 500, 'h2') + '<div class="stats" id="stats"></div></section></div></div>';
+  const streak = () => {
+    const c = calc(); $('#bigN', el).textContent = c.cur; $('#bigL', el).textContent = ' ' + rowL(c.cur); $('#bigF', el).classList.toggle('lit', c.done); $('#bestV', el).textContent = dw(c.best);
+    $('#tdy', el).textContent = c.done ? t('todayDone') : t('todayNot'); $('#rk', el).innerHTML = riskBanner(); renderStreakChip(); cal();
+  };
+  const cal = () => {
+    $('#calT', el).textContent = MON[L][calMo] + ' ' + calY;
+    const s = new Set(st.days), td = today(), off = (new Date(calY, calMo, 1).getDay() + 6) % 7, n = new Date(calY, calMo + 1, 0).getDate();
+    let h = WD[L].map(w => '<b>' + w + '</b>').join(''); for (let i = 0; i < off; i++) h += '<span></span>';
+    for (let d = 1; d <= n; d++) { const k = calY + '-' + pad(calMo + 1) + '-' + pad(d); h += '<span class="' + (s.has(k) ? 'on' : '') + (k === td ? ' td' : '') + '">' + d + '</span>'; }
+    $('#cal', el).innerHTML = h;
+  };
+  const weak = () => {
+    const rows = []; for (const key in prog.subs) { const e = prog.subs[key]; for (const sid in e.s) { const x = e.s[sid]; rows.push({ topic: e.name, name: subName(key, sid, x), p: Math.round(x.c / x.t * 100), t: x.t }); } }
+    rows.sort((a, b) => a.p - b.p);
+    $('#weak', el).innerHTML = rows.length ? '<div class="bars">' + rows.slice(0, 8).map(r => '<div class="bar ' + (r.p < 50 ? 'weak' : r.p < 80 ? 'mid' : '') + '"><span title="' + esc(r.topic) + '">' + esc(r.name) + '</span><span class="tr"><i data-w="' + r.p + '"></i></span><b>' + r.p + '%</b></div>').join('') + '</div>' : '<p class="note">' + esc(t('weakEmpty')) + '</p>';
+    requestAnimationFrame(() => $$('#weak .tr i', el).forEach(x => { x.style.width = x.dataset.w + '%'; }));
+  };
+  const sched = () => {
+    const now = Date.now(), eod = new Date(); eod.setHours(23, 59, 59, 999); const g = {};
+    Object.values(prog.srs).forEach(s => { let k; if (s.due <= now) k = 'now'; else if (s.due <= +eod) k = 'today'; else { const d = Math.ceil((s.due - +eod) / 864e5); k = d <= 1 ? 'tom' : 'd' + d; } g[k] = (g[k] || 0) + 1; });
+    const keys = Object.keys(g).sort((a, b) => (a === 'now' ? -2 : a === 'today' ? -1 : a === 'tom' ? 0 : +a.slice(1)) - (b === 'now' ? -2 : b === 'today' ? -1 : b === 'tom' ? 0 : +b.slice(1)));
+    $('#sched', el).innerHTML = keys.length ? '<ul class="sched">' + keys.map(k => '<li class="' + (k === 'now' ? 'now' : '') + '"><span><span class="dot"></span>' + esc(k === 'now' ? t('sNow') : k === 'today' ? t('sToday') : k === 'tom' ? t('sTomorrow') : t('sLater', { d: +k.slice(1) + 1 })) + '</span><b>' + esc(t('cardsN', { n: g[k] })) + '</b></li>').join('') + '</ul><div class="sact"><a class="btn2" href="#/mode/flash">' + esc(tx(MODES.flash.t)) + icon('ir') + '</a></div>' : '<p class="note">' + esc(t('schedEmpty')) + '</p>';
+  };
+  const mist = () => {
+    const box = $('#mist', el);
+    if (!prog.mistakes.length) { box.innerHTML = '<p class="note">' + esc(t('mistEmpty')) + '</p>'; return; }
+    box.innerHTML = '<ul class="mist">' + prog.mistakes.slice(0, 40).map(m => '<li data-id="' + esc(m.id) + '"><span class="note">' + esc(m.topic) + ' · ' + esc(tx((MODES[m.mode] || {}).t)) + '</span><span class="q"></span><span class="a">' + esc(t('yourAns')) + ': <s></s> · ' + esc(t('rightIs')) + ' <b></b></span><span class="ac"><button type="button" class="btn2" data-c>' + esc(m.carded ? t('carded') : t('toCard')) + '</button><button type="button" class="btn3" data-x>' + esc(t('del')) + '</button></span></li>').join('') + '</ul>';
+    $$('.mist li', box).forEach(li => { const m = prog.mistakes.find(x => x.id === li.dataset.id); $('.q', li).textContent = m.q; $('s', li).textContent = m.your; $('.a b', li).textContent = m.right; const b = $('[data-c]', li); b.disabled = m.carded;
+      b.onclick = () => { if (mistakeToCard(m)) { b.textContent = t('carded'); b.disabled = true; toast(t('qCarded', { n: 1 })); } };
+      $('[data-x]', li).onclick = () => { prog.mistakes = prog.mistakes.filter(x => x.id !== m.id); saveProg(); mist(); }; });
+  };
+  const stats = () => { $('#stats', el).innerHTML = ORDER.filter(id => id !== 'progress').map(id => '<div><b>' + (prog.done[id] || 0) + '</b><small>' + esc(tx(MODES[id].t)) + '</small></div>').join(''); };
+  $('#cp', el).onclick = () => { if (--calMo < 0) { calMo = 11; calY--; } cal(); };
+  $('#cn', el).onclick = () => { if (++calMo > 11) { calMo = 0; calY++; } cal(); };
+  streak(); weak(); sched(); mist(); stats();
+}
+
+/* ===================== GLOBAL WIRING ===================== */
+document.addEventListener('click', e => {
+  const i = e.target.closest('[data-info]'); if (i) { infoModal(i.dataset.info); return; }
+  const l = e.target.closest('.langs button'); if (l) { L = l.dataset.l; Store.set('lang', L); applyI18n(); renderHeader(); renderFooter(); renderStreakChip(); setAIStatus(); navigate(true); return; }
+  if (e.target.closest('[data-close]')) { closeModal(); return; }
+  if (e.target.closest('[data-acc]')) { accountModal(); return; }
+  if (e.target === $('#ov')) closeModal();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#ov').hidden) closeModal(); });
+$('#loginBtn').addEventListener('click', accountModal);
+$('#stBtn').addEventListener('click', () => { location.hash = '#/progress'; });
+$('#pitchBtn').addEventListener('click', () => { const on = document.documentElement.classList.toggle('pitch'); Store.set('pitch', on); renderHeader(); });
+if (Store.get('pitch', false)) document.documentElement.classList.add('pitch');
+window.addEventListener('hashchange', () => navigate());
+applyI18n(); renderHeader(); renderFooter(); renderStreakChip();
+navigate();
+initAI();
+Auth.init().then(() => { renderHeader(); if (route && route.name === 'progress') navigate(true); });
+})();

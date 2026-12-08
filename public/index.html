@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AIQAP — ЖИ-тьютор</title>
+<meta name="claude:search" content="AIQAP is a multi-page AI tutor platform for education that teaches learners to think instead of handing out answers. Learners pick a demo topic, search any topic or upload their own Word, PowerPoint, PDF or text file, then practise in eight modes: diagnostic, Socratic dialogue, pedagogical case, Peer Instruction, flashcards, quiz, Feynman recall and progress, with sources under every answer and a daily streak. Deep teal logo, pastel turquoise and cream design with animated Kazakh ornaments, in Kazakh, Russian and English.">
+<meta name="description" content="AIQAP — дайын жауап бермейтін, ойлануға үйрететін ЖИ-тьютор. Саналы білім. Терең пайым.">
+<meta name="theme-color" content="#0B4F4C">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Noto+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+ <defs><linearGradient id="fg" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#E7826B"/><stop offset=".55" stop-color="#F2A99A"/><stop offset="1" stop-color="#D9B26F"/></linearGradient></defs>
+ <symbol id="lg-icon" viewBox="0 0 310 320"><g fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M166 15A146 146 0 0 0 167 307"/>
+  <path d="M110 30C90 40 80 54 88 64C96 74 109 68 111 80C113 92 99 98 105 106C111 114 125 112 131 102M134 36V62M144 40V62M154 44V62"/>
+  <path d="M14 132C30 127 43 136 49 150C55 164 69 172 82 166C93 161 98 172 93 183C88 193 76 197 66 193"/>
+  <path d="M52 262C58 240 75 222 96 216C114 211 124 223 137 222C147 222 151 232 145 240M125 254H170M131 266H170M125 278H160M137 290H165"/>
+  <path d="M215 50V125H145M280 121V151H120M120 179H286M125 205H220V248H250"/>
+  <circle cx="215" cy="40" r="11"/><circle cx="280" cy="111" r="11"/><circle cx="296" cy="179" r="11"/><circle cx="260" cy="248" r="11"/>
+  <circle cx="166" cy="15" r="8" fill="currentColor"/><circle cx="167" cy="307" r="8" fill="currentColor"/></g></symbol>
+ <symbol id="lg-word" viewBox="-5 -5 805 140"><g fill="currentColor" fill-rule="evenodd" stroke="currentColor" stroke-width="8" stroke-linejoin="round">
+  <path d="M0 130L45 0H105L150 130H108L99 101H51L42 130ZM61 68H89L77 30H73Z"/><path d="M172 0H220V130H172Z"/>
+  <path d="M292 0H350C386 0 404 18 404 52V78C404 98 398 110 386 117H414V130H292C256 130 238 112 238 78V52C238 18 256 0 292 0ZM300 40C287 40 284 46 284 56V74C284 84 287 90 300 90H342C355 90 358 84 358 74V56C358 46 355 40 342 40Z"/>
+  <path d="M432 130L477 0H537L582 130H540L531 101H483L474 130ZM493 68H521L509 30H505Z"/>
+  <path d="M604 0H730C770 0 794 22 794 52C794 84 770 104 730 104H652V130H604ZM652 38V68H722C736 68 744 62 744 53C744 44 736 38 722 38Z"/></g></symbol>
+ <symbol id="fl" viewBox="0 0 24 24"><path d="M12.6 2.2c.9 3.4 5.4 5.6 5.4 11.1a6 6 0 0 1-12 0c0-2.4 1.1-4.1 2.3-5.2.2 1.9 1.1 3.1 2.3 3.6-.3-3.6.4-6.9 2-9.5z"/></symbol>
+ <symbol id="i1" viewBox="0 0 24 24"><path d="M4 17a8 8 0 0 1 16 0M12 17l4-5M3 20h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+ <symbol id="i2" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-5 4v-4H4zM10 9.2a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.2M12 14.2v.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="i3" viewBox="0 0 24 24"><path d="M3 4h18v12H3zM8 20l4-4 4 4M7 8h6M7 11h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="i4" viewBox="0 0 24 24"><path d="M5 8h13l-3-3M18 8l-3 3M19 16H6l3-3M6 16l3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="i5" viewBox="0 0 24 24"><path d="M4 8h12v12H4zM8 4h12v12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+ <symbol id="i6" viewBox="0 0 24 24"><path d="M4 6l1.5 1.5L8 5M11 6h9M4 12l1.5 1.5L8 11M11 12h9M4 18h4M11 18h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="i7" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+ <symbol id="i8" viewBox="0 0 24 24"><path d="M5 20V11M11 20V5M17 20v-7M3 20h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+ <symbol id="ih" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 10v10h12V10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="ib" viewBox="0 0 24 24"><path d="M4 5c3-1 6-1 8 1 2-2 5-2 8-1v14c-3-1-6-1-8 1-2-2-5-2-8-1zM12 6v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+ <symbol id="ig" viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+ <symbol id="iu" viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20c0-3.5 3.1-6 7-6s7 2.5 7 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+ <symbol id="ia" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="ir" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="ie" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A9 9 0 0 1 12 6c5 0 9 6 9 6a16 16 0 0 1-3 3.4M6.6 7.7C4.3 9.3 3 12 3 12s4 6 9 6a8 8 0 0 0 3.6-.9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+ <symbol id="iup" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="is" viewBox="0 0 24 24"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+ <symbol id="ix" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+ <symbol id="ik" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="ip" viewBox="0 0 24 24"><path d="M3 5h18v11H3zM8 20h8M12 16v4M7 9l2.5 2.5L7 14M11.5 14H15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="id" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+ <symbol id="itg" viewBox="0 0 24 24"><path d="M21.5 4.2L2.8 11.4c-.9.4-.9 1.6.1 1.9l4.6 1.5 1.8 5.6c.3.8 1.3 1 1.9.4l2.6-2.5 4.8 3.5c.7.5 1.7.1 1.9-.7l3-14.3c.2-1-.8-1.8-1.8-1.4zM9 14.6l9.2-6.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="t1" viewBox="0 0 24 24"><path d="M4 5h12v9H9l-4 3v-3H4zM18 8h2v9h-1v3l-3-3h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="t2" viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="t3" viewBox="0 0 24 24"><path d="M3 18l4.5-12L12 18M4.7 14h5.6M15 12.5c.5-1 1.5-1.5 2.6-1.5 1.6 0 2.4 1 2.4 2.5V18M20 15c-3-.4-5 .2-5 1.8 0 .8.6 1.4 1.7 1.4 1.6 0 3.3-1 3.3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<a class="skip" href="#stage" data-i="skip">Мазмұнға өту</a>
+<header class="hd">
+ <div class="hd-in">
+  <a class="brand" href="#/" aria-label="AIQAP">
+   <svg class="b-ic" aria-hidden="true"><use href="#lg-icon"/></svg>
+   <span class="b-tx"><svg class="b-wm" viewBox="-5 -5 805 140" aria-hidden="true"><use href="#lg-word"/></svg><small data-i="motto"></small></span>
+  </a>
+  <nav class="nav" aria-label="AIQAP">
+   <a href="#/" data-nav="home" data-i="navHome"></a><a href="#/material" data-nav="material" data-i="navMaterial"></a><a href="#/modes" data-nav="modes" data-i="navModes"></a><a href="#/progress" data-nav="progress" data-i="navProgress"></a><a href="https://t.me/+vPtxgCcCMd83Mzdi" class="ext" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#itg"/></svg><span data-i="guide"></span></a>
+  </nav>
+  <div class="tools">
+   <button class="stc" id="stBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#fl"/></svg><span id="stN">0</span></button>
+   <div class="langs" role="group" data-ia="lang"><button type="button" data-l="kk">Қаз</button><button type="button" data-l="ru">Рус</button><button type="button" data-l="en">Eng</button></div>
+   <button class="tb" id="pitchBtn" type="button" data-ia="pitch"><svg aria-hidden="true"><use href="#ip"/></svg></button>
+   <button class="lg" id="loginBtn" type="button"></button>
+  </div>
+ </div>
+ <nav class="crumbs" id="crumbs" data-ia="crumbs" hidden></nav>
+</header>
+
+<main id="stage" class="stage" tabindex="-1"></main>
+
+<footer class="ft">
+ <section class="manifesto" aria-labelledby="manH">
+  <div class="mf-orn top" aria-hidden="true"></div>
+  <div class="mf-in">
+   <svg class="mf-ic" aria-hidden="true"><use href="#lg-icon"/></svg>
+   <h2 id="manH" class="mf-main"></h2>
+   <p class="mf-alt" id="manAlt"></p>
+  </div>
+  <div class="mf-orn bot" aria-hidden="true"></div>
+ </section>
+ <div class="ft-row">
+  <div class="ft-b"><svg class="ft-wm" viewBox="-5 -5 805 140" aria-hidden="true"><use href="#lg-word"/></svg><p>AI Quality Assistant Platform</p></div>
+  <div><h3 data-i="relT"></h3><p data-i="rel"></p></div>
+  <div><h3 data-i="guideT"></h3><p data-i="guideP"></p><a class="tgb" href="https://t.me/+vPtxgCcCMd83Mzdi" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#itg"/></svg><span data-i="guideBtn"></span></a><p class="note2" data-i="proto"></p><p class="aist" data-s="check" hidden></p></div>
+ </div>
+</footer>
+
+<nav class="tabbar" aria-label="AIQAP">
+ <a href="#/" data-nav="home"><svg aria-hidden="true"><use href="#ih"/></svg><span data-i="navHome"></span></a>
+ <a href="#/material" data-nav="material"><svg aria-hidden="true"><use href="#ib"/></svg><span data-i="navMaterial"></span></a>
+ <a href="#/modes" data-nav="modes"><svg aria-hidden="true"><use href="#ig"/></svg><span data-i="navModes"></span></a>
+ <a href="#/progress" data-nav="progress"><svg aria-hidden="true"><use href="#i8"/></svg><span data-i="navProgress"></span></a>
+ <a href="https://t.me/+vPtxgCcCMd83Mzdi" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#itg"/></svg><span data-i="guide"></span></a>
+</nav>
+
+<div class="ov" id="ov" hidden><div class="dlg" role="dialog" aria-modal="true" id="dlg"></div></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<noscript><p style="padding:2rem">AIQAP жұмыс істеуі үшін JavaScript қосулы болуы керек.</p></noscript>
+
+<script src="vendor/jszip.min.js" defer></script>
+<script src="engine.js" defer></script>
+<script src="i18n.js" defer></script>
+<script src="content.js" defer></script>
+<script src="parse.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>
