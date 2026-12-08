@@ -25,7 +25,7 @@ try {
 } catch (e) { /* no .env file */ }
 const env = process.env;
 const PORT = Number(env.PORT) || 3000;
-const KEY = env.ANTHROPIC_API_KEY || '';
+const KEY = String(env.ANTHROPIC_API_KEY || '').trim().replace(/^["']|["']$/g, '');
 const BASE = (env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, '');
 const MODEL = env.AIQAP_MODEL || 'claude-sonnet-5-5';
 const MODEL_FAST = env.AIQAP_MODEL_FAST || 'claude-haiku-5-5';
@@ -106,6 +106,7 @@ async function claude({ system, prompt, tier, max, search }) {
       }
     }
     out.text = text;
+    if (j.stop_reason === 'max_tokens') console.warn('[claude] answer cut at max_tokens (' + body.max_tokens + ')');
     if (j.stop_reason === 'pause_turn') { messages = messages.concat([{ role: 'assistant', content: j.content }]); continue; }
     break;
   }
@@ -149,16 +150,23 @@ const server = http.createServer(async (req, res) => {
 
     if (url === '/api/run' && req.method === 'POST') {
       if (!KEY) return send(res, 503, { error: 'no_key' });
-      const body = await readBody(req, 700000);
+      const body = await readBody(req, 3000000);
       if (!Engine.TASKS.includes(body.task)) return send(res, 400, { error: 'bad_task' });
       if (!allow(ipOf(req), 2)) return send(res, 429, { error: 'rate_limited' });
       res.writeHead(200, Object.assign({ 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' }, SEC));
       const line = o => res.write(JSON.stringify(o) + '\n');
+      const t0 = Date.now();
+      // A quiz can take a minute to write and check. Send a blank line every 10 s so that proxies
+      // (Render, Cloudflare, mobile networks) do not close a connection that looks idle.
+      const beat = setInterval(() => { try { res.write('\n'); } catch (e) {} }, 10000);
       try {
         const result = await Engine.run(body.task, body.payload, r => claude(r).then(o => o.text), n => line({ step: n }));
+        clearInterval(beat);
         res.end(JSON.stringify({ result }) + '\n');
+        console.log('[run]', body.task, 'ok', Math.round((Date.now() - t0) / 1000) + 's');
       } catch (e) {
-        console.error('[run]', body.task, e.message);
+        clearInterval(beat);
+        console.error('[run]', body.task, 'failed after', Math.round((Date.now() - t0) / 1000) + 's:', e.message);
         res.end(JSON.stringify({ error: e.code || 'failed' }) + '\n');
       }
       return;
@@ -245,9 +253,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', 'text/plain');
     return serveStatic(req, res);
   } catch (e) {
-    console.error('[server]', e.message);
+    console.error('[server]', req.method, url, e.message);
     if (!res.headersSent) send(res, e.code === 'too_large' ? 413 : e.code === 'bad_json' ? 400 : 500, { error: e.code || 'failed' });
     else res.end();
   }
 });
-server.listen(PORT, () => console.log('AIQAP: http://localhost:' + PORT + (KEY ? ' (AI: ' + MODEL + ')' : ' (AI key missing: demo mode)')));
+server.listen(PORT, () => console.log('AIQAP: http://localhost:' + PORT + (KEY ? ' (AI: ' + MODEL + ')' : ' (AI key missing: only the ready topics work)')));
