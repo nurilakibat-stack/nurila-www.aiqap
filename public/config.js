@@ -8,7 +8,7 @@
    ВИДЕОИНСТРУКЦИЯ: впишите ID или ссылку YouTube либо путь к своему mp4 для каждого языка. Пустое значение — блок не показывается.
    VIDEO GUIDE: put a YouTube id/link or the path of your own mp4 for each language. An empty value hides the block. */
 window.AIQAP_VIDEOS = {
-  kk: '',
+  kk: 'Bde9ghA8ZQo',
   ru: '',
   en: ''
 };

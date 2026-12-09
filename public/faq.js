@@ -65,12 +65,12 @@ window.AIQAP_FAQ = [
   },
   {
     id: 'rating', go: 'rating',
-    kw: 'рейтинг|лидер|кесте|бот|аноним|жасыр|leaderboard|rating|bot|anonym|hide|скрыть|таблиц|топ',
+    kw: 'рейтинг|лидер|кесте|бот|серіктес|companion|спутник|аноним|жасыр|leaderboard|rating|bot|anonym|hide|скрыть|таблиц|топ',
     q: { kk: 'Рейтинг қалай жұмыс істейді?', ru: 'Как работает рейтинг?', en: 'How does the leaderboard work?' },
     a: {
-      kk: '«Прогресс» бетінде екі кесте бар: Апталық (әр дүйсенбі 00:00-де, UTC+5, жаңарады) және Барлық уақыт. Нақты қолданушылармен қатар 🤖 белгісі бар 12 бот-серіктес тұрады, ол кесте бос қалмауы үшін.\nАтың «Нұрилә Қ.» түрінде көрінеді. «Рейтингте атымды жасыру» белгісін қойсаң, «Аноним» боласың. Рейтингке түсу үшін аккаунтқа кіру керек.',
-      ru: 'На странице «Прогресс» две таблицы: Недельная (обновляется каждый понедельник в 00:00, UTC+5) и За всё время. Рядом с реальными участниками стоят 12 ботов-компаньонов с пометкой 🤖, чтобы таблица не была пустой.\nИмя показывается как «Нұрилә Қ.». Если включить «Скрыть моё имя в рейтинге», будешь «Аноним». Чтобы попасть в рейтинг, нужно войти в аккаунт.',
-      en: 'The “Progress” page has two tables: Weekly (resets every Monday 00:00, UTC+5) and All time. Next to real learners there are 12 companion bots marked 🤖, so the board is never empty.\nYour name appears as “Nurila K.”. Tick “Hide my name on the leaderboard” to appear as “Anonymous”. You need to be signed in to get on the board.'
+      kk: '«Прогресс» бетінде екі кесте бар: Апталық (әр дүйсенбі 00:00-де, UTC+5, жаңарады) және Барлық уақыт. Кестеде қатысушылармен қатар Ai-Dos-тың 12 виртуалды серіктесі жарысады, олар кестені бос қалдырмайды.\nАтың «Нұрилә Қ.» түрінде көрінеді. «Рейтингте атымды жасыру» белгісін қойсаң, «Аноним» боласың. Рейтингке түсу үшін аккаунтқа кіру керек.',
+      ru: 'На странице «Прогресс» две таблицы: Недельная (обновляется каждый понедельник в 00:00, UTC+5) и За всё время. В таблице вместе с участниками соревнуются 12 виртуальных спутников Ai-Dos, чтобы таблица не пустовала.\nИмя показывается как «Нұрилә Қ.». Если включить «Скрыть моё имя в рейтинге», будешь «Аноним». Чтобы попасть в рейтинг, нужно войти в аккаунт.',
+      en: 'The “Progress” page has two tables: Weekly (resets every Monday 00:00, UTC+5) and All time. Alongside the participants, 12 virtual Ai-Dos companions compete, so the board is never empty.\nYour name appears as “Nurila K.”. Tick “Hide my name on the leaderboard” to appear as “Anonymous”. You need to be signed in to get on the board.'
     }
   },
   {

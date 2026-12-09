@@ -337,7 +337,7 @@ function navigate(noAnim) {
   const page = document.createElement('div'); page.className = 'page';
   ({ home: pageHome, material: pageMaterial, modes: pageModes, mode: pageMode, progress: pageProgress })[r.name](page, r);
   swap(page, dir);
-  renderNav(); renderCrumbs(); setAIStatus();
+  renderNav(); renderCrumbs(); setAIStatus(); vfDraw();
   document.title = (r.name === 'home' ? 'AIQAP — ' + t('motto') : (r.name === 'mode' ? tx(MODES[r.id].t) : t('nav' + r.name[0].toUpperCase() + r.name.slice(1))) + ' · AIQAP');
 }
 function swap(page, dir) {
@@ -1145,7 +1145,7 @@ async function drawRating(el) {
   // your own place needs an account: a guest sees the top of the board and a clear way in
   const mine = Auth.user ? myPlaceHTML(j) : '<div class="rlock"><span class="ta" aria-hidden="true">' + icon('iu') + '</span><div><h3>' + esc(t('rankLockH')) + '</h3><p>' + esc(t('rankLockP')) + '</p><div class="sact"><button type="button" class="btn" data-acc>' + esc(t('rankLogin')) + '</button></div></div></div>';
   box.innerHTML = head + '<div class="tabs" role="tablist"><button type="button" role="tab" data-rs="week" aria-selected="' + (j.scope === 'week') + '">' + esc(t('rankWeek')) + '</button><button type="button" role="tab" data-rs="all" aria-selected="' + (j.scope === 'all') + '">' + esc(t('rankAll')) + '</button></div>' + mine +
-    '<h3 class="coh">' + esc(t('rankPublic')) + '</h3><p class="note">' + esc(j.scope === 'week' ? t('rankReset', { t: fmtLeft(j.resetsIn) }) + ' · ' : '') + esc(t('rankReal', { n: j.real })) + '</p>' +
+    '<h3 class="coh">' + esc(t('rankPublic')) + '</h3>' + (j.scope === 'week' ? '<p class="note">' + esc(t('rankReset', { t: fmtLeft(j.resetsIn) })) + '</p>' : '') +
     (rows ? '<ol class="lb">' + rows + '</ol>' : '<p class="note">' + esc(t('rankEmpty')) + '</p>') + '<p class="note">' + esc(t('rankBotNote')) + '</p>' +
     (Auth.user ? '<label class="chk"><input type="checkbox" id="hideN"' + (Auth.user.hide ? ' checked' : '') + '> ' + esc(t('rankHide')) + '</label><p class="note">' + esc(t('rankHideNote')) + '</p>' : '');
   $$('[data-rs]', box).forEach(b => b.onclick = () => { ratingScope = b.dataset.rs; drawRating(el); });
@@ -1347,6 +1347,47 @@ function initAidos() {
   aidLabels(); setTimeout(() => fab.classList.remove('nudge'), 6000);
 }
 initAidos();
+
+/* ===================== VIDEO GUIDE (home page): a quiet card at the bottom-left that opens a small player. Source: window.AIQAP_VIDEOS in config.js ===================== */
+function vfSource() {
+  const v = window.AIQAP_VIDEOS || {}, raw = String(v[L] || v.kk || v.ru || v.en || '').trim(); if (!raw) return null;
+  const yt = /(?:youtu\.be\/|[?&]v=|embed\/)([\w-]{6,20})/.exec(raw) || (/^[\w-]{6,20}$/.test(raw) ? [0, raw] : null);
+  if (yt) return { yt: yt[1] };
+  return /^(\/|https:\/\/)[^\s"'<>]+\.(mp4|webm)(\?[^\s"'<>]*)?$/i.test(raw) ? { file: raw } : null;
+}
+const VF = { el: null, open: false };
+function vfPlayer(src) {
+  if (src.file) return '<video controls autoplay playsinline src="' + esc(src.file) + '"></video>';
+  return '<iframe src="https://www.youtube-nocookie.com/embed/' + encodeURIComponent(src.yt) + '?autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="' + esc(t('vfT')) + '"></iframe>';
+}
+function vfDraw() {
+  const el = VF.el; if (!el) return;
+  const src = vfSource();
+  if (!(route && route.name === 'home' && src)) { el.hidden = true; el.innerHTML = ''; VF.open = false; return; }
+  el.hidden = false;
+  const x = '<svg aria-hidden="true"><use href="#ix"/></svg>';
+  if (VF.open) {
+    el.innerHTML = '<div class="vf-pan" role="dialog" aria-label="' + esc(t('vfT')) + '"><header><b>' + esc(t('vfT')) + '</b><button type="button" class="vf-x" data-vf="close" aria-label="' + esc(t('vfClose')) + '">' + x + '</button></header>' +
+      '<div class="vf-vid">' + vfPlayer(src) + '</div><footer><a class="btn" href="#/material" data-vf="close">' + esc(t('vfStart')) + icon('ir') + '</a></footer></div>';
+  } else if (Store.get('vf', 'new') === 'min') {
+    el.innerHTML = '<button type="button" class="vf-mini" data-vf="open" aria-label="' + esc(t('vfOpen')) + '" title="' + esc(t('vfT')) + '"><span aria-hidden="true">▶</span></button>';
+  } else {
+    const th = src.file ? '<video muted preload="metadata" playsinline src="' + esc(src.file) + '#t=2"></video>' : '<img alt="" src="https://i.ytimg.com/vi/' + esc(src.yt) + '/hqdefault.jpg">';
+    el.innerHTML = '<div class="vf-card"><button type="button" class="vf-main" data-vf="open" aria-label="' + esc(t('vfOpen')) + '"><span class="vf-th">' + th + '<span class="vf-pl"><i>▶</i></span></span><span class="vf-tx"><b>' + esc(t('vfT')) + '</b><small>' + esc(t('vfS')) + '</small></span></button>' +
+      '<button type="button" class="vf-x" data-vf="dismiss" aria-label="' + esc(t('vfClose')) + '">' + x + '</button></div>';
+  }
+}
+function initVideoFloat() {
+  const el = document.createElement('aside'); el.id = 'vfBox'; el.className = 'vf'; el.hidden = true; document.body.append(el); VF.el = el;
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-vf]'); if (!b) return;
+    const a = b.dataset.vf;
+    if (a === 'open') { VF.open = true; Store.set('vf', 'min'); vfDraw(); }
+    else { VF.open = false; if (a === 'dismiss') Store.set('vf', 'min'); vfDraw(); }
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && VF.open) { VF.open = false; vfDraw(); } });
+}
+initVideoFloat();
 
 /* ===================== GLOBAL WIRING ===================== */
 document.addEventListener('click', e => {

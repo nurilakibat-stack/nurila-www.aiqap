@@ -65,8 +65,8 @@ function allowAuth(ip) { const now = Date.now(); let h = authHits.get(ip); if (!
 
 /* ---------- score, levels and rating (same JSON-file storage as the accounts) ----------
    A finished session sends {kind, n, c}; the server decides the points, so the page cannot invent a score.
-   Besides real users the rating lists clearly marked bots ("AI companions") so it is never empty. */
-const VERSION = '2.3.0';                                  // shown by /api/health, so a stale server.js on the host is easy to spot
+   Besides real users the rating lists the virtual "Ai-Dos companions" (BOTS below) so it is never empty. */
+const VERSION = '2.4.0';                                  // shown by /api/health, so a stale server.js on the host is easy to spot
 const TZ = 5 * 3600e3;                                   // Kazakhstan, UTC+5
 const dayKey = ts => new Date(ts + TZ).toISOString().slice(0, 10);
 function weekStart(ts) { const d = new Date(ts + TZ), dow = (d.getUTCDay() + 6) % 7; return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - dow) - TZ; }
@@ -272,7 +272,12 @@ function serveStatic(req, res) {
   fs.stat(file, (e, s) => {
     if (e || !s.isFile()) return send(res, 404, 'Not found', 'text/plain; charset=utf-8');
     const ext = path.extname(file).toLowerCase();
-    res.writeHead(200, Object.assign({ 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': ext === '.html' ? 'no-cache' : 'public, max-age=3600' }, SEC));
+    /* html/js/css are revalidated on every visit (ETag → 304 when unchanged), so an updated app.js or config.js shows up at once;
+       images, fonts and vendor libraries keep the one-hour cache */
+    const live = (ext === '.html' || ext === '.js' || ext === '.css') && !/^\/vendor\//.test(p);
+    const etag = 'W/"' + s.size.toString(16) + '-' + Math.round(s.mtimeMs).toString(16) + '"';
+    if (live && req.headers['if-none-match'] === etag) { res.writeHead(304, Object.assign({ etag, 'cache-control': 'no-cache' }, SEC)); return res.end(); }
+    res.writeHead(200, Object.assign({ 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': live ? 'no-cache' : 'public, max-age=3600' }, live ? { etag } : {}, SEC));
     fs.createReadStream(file).pipe(res);
   });
 }
