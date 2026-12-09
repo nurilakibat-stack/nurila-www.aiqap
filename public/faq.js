@@ -74,6 +74,16 @@ window.AIQAP_FAQ = [
     }
   },
   {
+    id: 'top', go: 'rating',
+    kw: 'жоғары орын|бірінші орын|көтеріл|шығамын|жетемін|топқа|1-орын|top spot|first place|climb|rank higher|move up|get higher|reach the top|выше в рейтинг|первое место|подняться|в топ|занять',
+    q: { kk: 'Рейтингте жоғары орынға қалай шығамын?', ru: 'Как подняться выше в рейтинге?', en: 'How do I climb higher on the leaderboard?' },
+    a: {
+      kk: '1) Күн сайын кемінде бір жаттығу жаса: серия бонусы әр қатарлас күн +5% (ең көбі +50%).\n2) Диагностикадан баста: ×1,2 ұпай; жаңа тақырыпта +15, деңгей көтерілсе +25.\n3) Сұрақ санын 15–20 етіп таңда: ұпай дұрыс жауап санына қарай есептеледі.\n4) Бір материалды бір режимде қайта-қайта қайталама: 2-ші рет 60%, 3-ші 30%, 4-ші 10% ғана ұпай береді.\n5) Қателер журналын карточкаға айналдыр.\nКүніне ең көбі 800 ұпай есептеледі, сондықтан жаттығуды күндерге бөл. Өзіңе арналған нақты қадамдар «Прогресс → Рейтинг» бетінде.',
+      ru: '1) Занимайся каждый день хотя бы раз: бонус серии +5% за каждый день подряд (максимум +50%).\n2) Начинай с диагностики: ×1,2 очков; в новой теме +15, при росте уровня +25.\n3) Выбирай 15–20 вопросов: очки считаются по числу верных ответов.\n4) Не повторяй один режим на одном материале: второй раз даёт 60%, третий 30%, четвёртый всего 10%.\n5) Превращай журнал ошибок в карточки.\nВ день засчитывается не больше 800 очков, поэтому распределяй тренировки по дням. Персональные шаги смотри на странице «Прогресс → Рейтинг».',
+      en: '1) Practise at least once every day: the streak bonus adds +5% per day in a row (up to +50%).\n2) Start with a diagnostic: ×1.2 points; +15 in a new topic, +25 when your level rises.\n3) Pick 15–20 questions: points follow the number of correct answers.\n4) Don’t repeat the same mode on the same material: the 2nd time earns 60%, the 3rd 30%, the 4th only 10%.\n5) Turn your mistake log into flashcards.\nNo more than 800 points count per day, so spread your practice over several days. Your personal steps are on the “Progress → Leaderboard” page.'
+    }
+  },
+  {
     id: 'check', go: null,
     kw: 'тексеріс|тексеріл|дұрыс па|сенімді|verify|double.?check|reliable|проверк|достовер',
     q: { kk: 'Қос тексеріс деген не?', ru: 'Что такое двойная проверка?', en: 'What is the double check?' },

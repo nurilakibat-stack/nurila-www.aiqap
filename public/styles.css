@@ -448,3 +448,16 @@ html.pitch .wrap{max-width:86rem}
 @media(max-width:380px){.aifab .fl{display:none}.aifab{padding:0 .55rem}}
 @media print{.aifab,.aip{display:none!important}}
 .aiin textarea:focus-visible{outline:.15rem solid var(--tq);outline-offset:0}
+
+/* v2.3: rating — my place, the Ai-Dos coach, the guest lock, the Ai-Dos line on the session card */
+.coh{font-size:1.05rem;margin:1.2rem 0 .6rem}
+.coach{margin-top:1rem;display:grid;gap:.4rem}
+.coach .msg{align-items:flex-start}.coach .bub{max-width:min(100%,46rem)}
+.cosl{margin:.2rem 0 .4rem;padding-left:1.4rem;display:grid;gap:.5rem}.cosl li{padding-left:.2rem;line-height:1.5}.cosl li::marker{color:var(--tq);font-weight:800}
+.rlock{display:flex;gap:1rem;align-items:flex-start;padding:1.1rem 1.2rem;margin:.4rem 0 .6rem;border-radius:1.2rem;border:1px dashed var(--tq2);background:var(--tq3)}
+.rlock .ta{width:2.6rem;height:2.6rem}.rlock .ta svg{width:1.4rem;height:1.4rem}.rlock h3{font-size:1.1rem;margin-bottom:.3rem}.rlock p{color:var(--mut)}
+.ailine{display:flex;gap:.7rem;align-items:flex-start;margin:.9rem 0 0;padding:.7rem .9rem;border-radius:1rem;background:var(--tq3)}.ailine .ta{width:2rem;height:2rem}.ailine .ta svg{width:1.2rem;height:1.2rem}.ailine p{font-size:.95rem;line-height:1.5}
+
+.aifab .fl{margin:0;padding:0;color:#fff;font-weight:700}   /* .fl is also the feedback-list class: keep the button label white */
+.tiles.my{grid-template-columns:repeat(3,1fr)}
+@media(max-width:640px){.tiles.my{grid-template-columns:repeat(2,1fr)}}

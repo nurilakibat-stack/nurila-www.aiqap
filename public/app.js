@@ -1056,6 +1056,7 @@ function cmpHTML(j) {
   }
   if (!j.guest) { const d = j.rankWeekBefore - j.rankWeek; tiles += tile(t('cmpWeek'), j.rankWeek + ' / ' + j.ofWeek, d > 0 ? '↑' + d : ''); }
   if (tiles) h += '<div class="tiles">' + tiles + '</div>';
+  if (!j.guest && j.ofWeek) h += '<div class="ailine"><span class="ta">' + icon('lg-icon') + '</span><p><b>Ai-Dos:</b> ' + esc(t(coachTier(j.rankWeek, j.ofWeek, 1), { rank: j.rankWeek, of: j.ofWeek }) + (j.toNext > 0 ? ' ' + t('cmpAidGap', { n: j.toNext }) : '')) + '</p></div>';
   h += '<div class="sact">' + (j.guest ? '<button type="button" class="btn" data-acc>' + esc(t('cmpSignIn')) + '</button>' : '') + (Auth.user ? '<a class="btn2" href="#/progress/rating">' + esc(t('cmpOpen')) + icon('ir') + '</a>' : '') + '</div>';
   return h;
 }
@@ -1091,29 +1092,62 @@ function drawLevel(el) {
     '<p class="note"><b>' + m.total + '</b> ' + esc(t('xpUnit')) + ' · ' + esc(nxt ? t('lvlNext', { n: lv.left, name: tx(nxt.name) }) : t('lvlMax')) + '</p></div></div><h3 class="lvp">' + esc(t('lvlPath')) + '</h3>' + ladderHTML(lv.i);
 }
 let ratingScope = 'week';
+/* --- Ai-Dos on the rating: warm words by place + the steps that move you up. Rule-based on the server's numbers, so it works without the AI. --- */
+function coachTier(rank, of, xp) {
+  if (!xp) return 'coZero';
+  if (rank === 1) return 'coFirst'; if (rank <= 3) return 'coTop3';
+  if (rank <= Math.ceil(of / 4)) return 'coTop'; if (rank <= Math.ceil(of / 2)) return 'coMid';
+  return 'coStart';
+}
+function coachSteps(m) {
+  const s = [];
+  if (m.toNext > 0) { s.push(t('coGap', { n: m.toNext, k: Math.max(1, Math.ceil(m.toNext / 100)) })); if (m.toTop > m.toNext) s.push(t('coTopN', { n: m.toTop })); }
+  else if (m.xp > 0) s.push(t('coLead'));
+  s.push(m.streak >= 11 ? t('coStreakMax', { s: m.streak }) : m.streak ? t('coStreak', { s: m.streak }) : t('coStreak0'));
+  s.push(m.wsess >= 5 && m.wdays >= m.welapsed ? t('coActiveOk', { a: m.wsess }) : t('coMore', { a: m.wsess, b: m.wdays, c: m.welapsed }));
+  s.push(t('coDiag'), t('coCount'), t('coRepeat'));
+  if (m.dayLeft === 0) s.push(t('coCapHit')); else if (m.dayXp >= 500) s.push(t('coCapNear', { x: m.dayXp, n: m.dayLeft }));
+  if (s.length < 7) s.push(t('coMist'));
+  return s;
+}
+function myPlaceHTML(j) {
+  const m = j.me; if (!m) return '';
+  const tiles = tile(t('myPlace'), m.rank + ' / ' + j.of, j.scope === 'week' ? t('rankWeek') : t('rankAll')) + tile(t('myPts'), String(m.xp), lvName(m.lvl)) +
+    tile(t('myTasks'), String(m.wsess || 0), t('myTasksSub', { n: m.sess || 0 })) + tile(t('myDays'), (m.wdays || 0) + '/' + (m.welapsed || 1), t('myDaysSub')) +
+    tile(t('myStreak'), String(m.streak || 0), t('myStreakSub')) + tile(t('myToday'), String(m.dayXp || 0), t('myTodaySub', { n: m.dayLeft == null ? 800 : m.dayLeft }));
+  return '<h3 class="coh">' + esc(t('myH')) + '</h3><div class="tiles my">' + tiles + '</div>' +
+    '<div class="coach"><div class="msg ai"><span class="ta">' + icon('lg-icon') + '</span><div class="bub"><b class="who">Ai-Dos</b><p>' + esc(t(coachTier(m.rank, j.of, m.xp), { rank: m.rank, of: j.of })) + '</p></div></div>' +
+    '<h3 class="coh">' + esc(t('coachH')) + '</h3><ol class="cosl">' + coachSteps(m).map(x => '<li>' + esc(x) + '</li>').join('') + '</ol><p class="note">' + esc(t('coFormula')) + '</p>' +
+    '<div class="sact"><a class="btn" href="#/modes">' + esc(t('coGo')) + icon('ir') + '</a><button type="button" class="btn2" data-aidask="top">' + esc(t('coAsk')) + '</button></div></div>';
+}
 async function drawRating(el) {
   const box = $('#rating', el); if (!box) return;
   const head = '<h2>' + esc(t('rankH')) + '</h2>';
   if (!Auth.server) { box.innerHTML = head + '<p class="note">' + esc(t('lvlOffline')) + '</p>'; return; }
   box.innerHTML = head + '<p class="note"><span class="spin"></span></p>';
-  // two tries (a server that is just waking up or being updated answers on the second one); then say honestly what went wrong
+  // two tries (a server that is just waking up answers on the second one); then say honestly what went wrong
   let j = null, why = '';
   for (let k = 0; k < 2 && !j; k++) {
-    try { const r = await fetch('api/leaderboard?scope=' + ratingScope, { cache: 'no-store' }); if (!r.ok) { why = String(r.status); throw 0; } j = await r.json(); }
-    catch (e) { if (!why) why = 'net'; if (k === 0) await wait(2500); }
+    try { const r = await fetch('api/leaderboard?scope=' + ratingScope, { cache: 'no-store' }); if (!r.ok) { why = String(r.status); if (r.status === 404) break; throw 0; } j = await r.json(); }
+    catch (e) { if (!why) why = 'net'; if (k === 0 && why !== '404') await wait(2500); }
     if (!box.isConnected) return;
   }
   if (!j) {
-    box.innerHTML = head + '<p class="note">' + esc(t('rankErr')) + ' <small>(' + esc(why) + ')</small></p>' + (why === '404' ? '<p class="note">' + esc(t('rankErr404')) + '</p>' : '') + '<div class="sact"><button type="button" class="btn2" data-retry>' + esc(t('rankRetry')) + '</button></div>';
+    // a 404 on the leaderboard while the site itself works means the host still runs an old server.js: say exactly what to replace
+    let old = false;
+    if (why === '404') { try { const h = await fetch('api/health', { cache: 'no-store' }); old = !h.ok || !(await h.json()).board; } catch (e) { old = true; } if (!box.isConnected) return; }
+    box.innerHTML = head + '<p class="note">' + esc(old ? t('rankErrOld') : t('rankErr')) + ' <small>(' + esc(why) + ')</small></p><div class="sact"><button type="button" class="btn2" data-retry>' + esc(t('rankRetry')) + '</button></div>';
     $('[data-retry]', box).onclick = () => drawRating(el); return;
   }
   const row = e => '<li class="lbr' + (e.me ? ' me' : '') + (e.bot ? ' bot' : '') + '"><span class="rk">' + e.rank + '</span>' + avHTML({ name: e.anon ? '?' : e.name, av: e.av }, e.lvl, 'sm') +
     '<span class="nm"><b>' + esc(e.anon ? t('anon') : e.name) + '</b>' + (e.me ? ' <span class="tag v">' + esc(t('rankYou')) + '</span>' : '') + (e.bot ? ' <span class="tag d">' + esc(t('botTag')) + '</span>' : '') + '<small>' + esc(lvName(e.lvl)) + '</small></span><b class="xp">' + e.xp + '</b></li>';
   let rows = ''; j.entries.forEach((e, i) => { if (i > 0 && e.rank !== j.entries[i - 1].rank + 1) rows += '<li class="gap" aria-hidden="true">⋯</li>'; rows += row(e); });
-  box.innerHTML = head + '<div class="tabs" role="tablist"><button type="button" role="tab" data-rs="week" aria-selected="' + (j.scope === 'week') + '">' + esc(t('rankWeek')) + '</button><button type="button" role="tab" data-rs="all" aria-selected="' + (j.scope === 'all') + '">' + esc(t('rankAll')) + '</button></div>' +
-    '<p class="note">' + esc(j.scope === 'week' ? t('rankReset', { t: fmtLeft(j.resetsIn) }) + ' · ' : '') + esc(t('rankReal', { n: j.real })) + '</p>' +
+  // your own place needs an account: a guest sees the top of the board and a clear way in
+  const mine = Auth.user ? myPlaceHTML(j) : '<div class="rlock"><span class="ta" aria-hidden="true">' + icon('iu') + '</span><div><h3>' + esc(t('rankLockH')) + '</h3><p>' + esc(t('rankLockP')) + '</p><div class="sact"><button type="button" class="btn" data-acc>' + esc(t('rankLogin')) + '</button></div></div></div>';
+  box.innerHTML = head + '<div class="tabs" role="tablist"><button type="button" role="tab" data-rs="week" aria-selected="' + (j.scope === 'week') + '">' + esc(t('rankWeek')) + '</button><button type="button" role="tab" data-rs="all" aria-selected="' + (j.scope === 'all') + '">' + esc(t('rankAll')) + '</button></div>' + mine +
+    '<h3 class="coh">' + esc(t('rankPublic')) + '</h3><p class="note">' + esc(j.scope === 'week' ? t('rankReset', { t: fmtLeft(j.resetsIn) }) + ' · ' : '') + esc(t('rankReal', { n: j.real })) + '</p>' +
     (rows ? '<ol class="lb">' + rows + '</ol>' : '<p class="note">' + esc(t('rankEmpty')) + '</p>') + '<p class="note">' + esc(t('rankBotNote')) + '</p>' +
-    (Auth.user ? '<label class="chk"><input type="checkbox" id="hideN"' + (Auth.user.hide ? ' checked' : '') + '> ' + esc(t('rankHide')) + '</label><p class="note">' + esc(t('rankHideNote')) + '</p>' : '<div class="sact"><button type="button" class="btn" data-acc>' + esc(t('rankLogin')) + '</button></div>');
+    (Auth.user ? '<label class="chk"><input type="checkbox" id="hideN"' + (Auth.user.hide ? ' checked' : '') + '> ' + esc(t('rankHide')) + '</label><p class="note">' + esc(t('rankHideNote')) + '</p>' : '');
   $$('[data-rs]', box).forEach(b => b.onclick = () => { ratingScope = b.dataset.rs; drawRating(el); });
   const hn = $('#hideN', box); if (hn) hn.onchange = async () => { try { await Auth.update({ hide: hn.checked }); toast(t('saved')); } catch (e) { toast(t('errNet')); } drawRating(el); };
 }
@@ -1309,7 +1343,7 @@ function initAidos() {
   aidEl('aiMsgs').addEventListener('click', e => { if (e.target.closest('[data-aigo]') && matchMedia('(max-width:960px)').matches) aidToggle(false); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && Aid.open && $('#ov').hidden) aidToggle(false); });
   window.addEventListener('hashchange', () => { if (Aid.open && Aid.tray) aidTrayShow(); });
-  window.__aid = { labels: aidLabels };
+  window.__aid = { labels: aidLabels, ask: id => { const it = FAQ.find(x => x.id === id); if (!it) return; aidToggle(true); aidAsk(tx(it.q), { faq: it }); } };
   aidLabels(); setTimeout(() => fab.classList.remove('nudge'), 6000);
 }
 initAidos();
@@ -1320,6 +1354,7 @@ document.addEventListener('click', e => {
   const l = e.target.closest('.langs button'); if (l) { L = l.dataset.l; Store.set('lang', L); applyI18n(); renderHeader(); renderFooter(); renderStreakChip(); setAIStatus(); if (window.__aid) window.__aid.labels(); navigate(true); return; }
   if (e.target.closest('[data-close]')) { closeModal(); return; }
   if (e.target.closest('[data-acc]')) { accountModal(); return; }
+  const ak = e.target.closest('[data-aidask]'); if (ak && window.__aid) { window.__aid.ask(ak.dataset.aidask); return; }   // e.g. the rating page: «ask Ai-Dos how to climb»
   const sc = e.target.closest('[data-setcnt]'); if (sc) { const [k, n] = sc.dataset.setcnt.split(':'); cntSet(k, +n); return; }   // Ai-Dos link: open the mode with the suggested number of questions
   const vp = e.target.closest('.vplay'); if (vp) { const f = document.createElement('iframe'); f.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(vp.dataset.yt) + '?autoplay=1&rel=0'; f.allow = 'autoplay; encrypted-media; picture-in-picture'; f.allowFullscreen = true; f.title = t('vidH'); vp.replaceWith(f); return; }
   if (e.target === $('#ov')) closeModal();
