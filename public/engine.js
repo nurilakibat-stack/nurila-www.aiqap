@@ -46,7 +46,11 @@
       aspect: lim(p.aspect, 200),
       text: lim(p.text, 6000),
       caseText: lim(p.caseText, 1500),
-      n: Math.max(3, Math.min(12, p.n | 0 || 8)),
+      n: Math.max(3, Math.min(20, p.n | 0 || 8)),
+      // big sets are written in several small batches (the browser sends part k of m and what already exists)
+      part: Math.max(1, Math.min(6, p.part | 0 || 1)), parts: Math.max(1, Math.min(6, p.parts | 0 || 1)),
+      avoid: arr(p.avoid).slice(0, 40).map(x => lim(x, 160)).filter(Boolean),
+      subs: arr(p.subs).slice(0, 8).map(x => lim(x, 80)).filter(Boolean),
       msgs: arr(p.msgs).slice(-16).map(x => ({ who: x && x.who === 'ai' ? 'ai' : 'me', text: lim(x && x.text, 2000) })),
       peer: p.peer && typeof p.peer === 'object' ? {
         q: lim(p.peer.q, 600), options: arr(p.peer.options).slice(0, 5).map(o => lim(o, 300)), answer: p.peer.answer | 0,
@@ -82,7 +86,7 @@
 
   function rules(p) {
     const L = LN[p.lang];
-    return 'You are AIQAP, an AI tutor for school and university learners and future teachers in Kazakhstan. You teach thinking, not memorisation, using methods from leading universities: Socratic questioning, the case method, Peer Instruction (Eric Mazur, Harvard), retrieval practice and spaced repetition.\n' +
+    return 'You are Ai-Dos ("Дос" means "friend" in Kazakh), the AI tutor of the AIQAP platform, for school and university learners and future teachers in Kazakhstan. You teach thinking, not memorisation, using methods from leading universities: Socratic questioning, the case method, Peer Instruction (Eric Mazur, Harvard), retrieval practice and spaced repetition.\n' +
       'Rules — always:\n' +
       '1. Never give the final answer straight away; guide the learner with questions so they reach it themselves.\n' +
       '2. Ask exactly ONE question per message. Keep messages short (2–5 sentences).\n' +
@@ -136,8 +140,17 @@
   };
   const qNorm = q => q && typeof q === 'object' && q.q && Array.isArray(q.options) && q.options.length >= 2 ? {
     q: lim(q.q, 600), options: q.options.slice(0, 4).map(o => lim(o, 300)), answer: Math.max(0, Math.min(3, q.answer | 0)),
-    sub: lim(q.sub, 80), level: Math.max(1, Math.min(3, q.level | 0 || 2)), why: lim(q.why, 700), ref: q.ref ? lim(q.ref, 12) : null
+    sub: lim(q.sub, 80), level: Math.max(1, Math.min(3, q.level | 0 || 2)), why: lim(q.why, 700), ref: q.ref ? lim(q.ref, 12) : null,
+    hint: lim(q.hint, 300),
+    // why each wrong option is tempting but wrong ("" for the correct one): the heart of useful feedback
+    wrongWhy: arr(q.wrongWhy).slice(0, 4).map(x => lim(x, 300))
   } : null;
+  /* the same list of items, without repeats (compares the first words of the question or card) */
+  const dedupe = (list, key) => { const seen = new Set(); return list.filter(x => { const k = String(key(x) || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 60); if (!k || seen.has(k)) return false; seen.add(k); return true; }); };
+  const levelMix = k => { const a = Math.round(k / 3), c = Math.round(k / 3); return [a, Math.max(0, k - a - c), c]; };
+  const batchHint = p => (p.parts > 1 ? '\nThis is batch ' + p.part + ' of ' + p.parts + ': split the material (or the topic) into ' + p.parts + ' parts in order and use ONLY the ' + p.part + (p.part === 1 ? 'st' : p.part === 2 ? 'nd' : p.part === 3 ? 'rd' : 'th') + ' part, so batches do not overlap.' : '') +
+    (p.avoid.length ? '\nThese already exist — do NOT repeat or rephrase them:\n' + p.avoid.map(x => '- ' + x).join('\n') : '') +
+    (p.subs.length ? '\nReuse these subtopic names whenever they fit: ' + p.subs.join(' | ') : '');
   const pick = (d, v, key) => (v && Array.isArray(v[key]) && v[key].length ? v : d);
 
   const TASKS = {
@@ -161,15 +174,15 @@
       }
     },
     pool: {
-      draft: p => ({ system: rules(p), prompt: 'Write 9 multiple-choice questions on the material below for a diagnostic test and a quiz: 3 questions at level 1 (basic recall), 3 at level 2 (understanding / application), 3 at level 3 (analysis). Each has 4 options, exactly one correct. Group them into 3–4 short subtopic names. Everything in ' + LN[p.lang] + '. Only facts supported by the SOURCES/MATERIAL.\n' +
-        'Return ONLY JSON: {"questions":[{"q":string,"options":[string,string,string,string],"answer":0-3,"level":1|2|3,"sub":string,"why":string (1–2 sentences explaining the correct answer),"ref":string}]}\n\n' + ctx(p), max: 7000 }),
+      draft: p => { const k = Math.max(3, Math.min(10, p.n)), m = levelMix(k); return { system: rules(p), prompt: 'Write ' + k + ' multiple-choice questions on the material below for a diagnostic test and a quiz: ' + m[0] + ' at level 1 (basic recall), ' + m[1] + ' at level 2 (understanding / application), ' + m[2] + ' at level 3 (analysis). Each has 4 options, exactly one correct, and the wrong options must be plausible. Group them into 3–4 short subtopic names. Everything in ' + LN[p.lang] + '. Only facts supported by the SOURCES/MATERIAL.' + batchHint(p) + '\n' +
+        'Return ONLY JSON: {"questions":[{"q":string,"options":[string,string,string,string],"answer":0-3,"level":1|2|3,"sub":string,"why":string (1–2 sentences explaining the correct answer),"hint":string (one short nudge toward the answer that does NOT reveal it),"wrongWhy":[string,string,string,string] (for every WRONG option one short sentence on why it is tempting but wrong; "" for the correct option),"ref":string}]}\n\n' + ctx(p), max: 8000 }; },
       verify: (p, d) => verifyPrompt(p, d, 'json'),
-      final: (p, d, v) => { const s = pick(d, v, 'questions'); const qs = arr(s.questions).map(qNorm).filter(Boolean); if (qs.length < 3) throw err('empty'); return { questions: qs, flagged: v ? arr(v.flagged).map(x => lim(x, 300)).slice(0, 8) : [], verified: !!(v && Array.isArray(v.questions)) }; }
+      final: (p, d, v) => { const s = pick(d, v, 'questions'); const qs = dedupe(arr(s.questions).map(qNorm).filter(Boolean), x => x.q); if (qs.length < Math.min(3, p.n)) throw err('empty'); return { questions: qs, flagged: v ? arr(v.flagged).map(x => lim(x, 300)).slice(0, 8) : [], verified: !!(v && Array.isArray(v.questions)) }; }
     },
     cards: {
-      draft: p => ({ system: rules(p), prompt: 'Make ' + p.n + ' flashcards on the most important ideas of the material below: a short question on the front, a precise 1–2 sentence answer on the back. Everything in ' + LN[p.lang] + '. Only facts supported by the SOURCES/MATERIAL.\nReturn ONLY JSON: {"cards":[{"front":string,"back":string,"ref":string}]}\n\n' + ctx(p), max: 4500 }),
+      draft: p => ({ system: rules(p), prompt: 'Make ' + p.n + ' flashcards on the most important ideas of the material below: a short question on the front, a precise 1–2 sentence answer on the back. Everything in ' + LN[p.lang] + '. Only facts supported by the SOURCES/MATERIAL.' + batchHint(p) + '\nReturn ONLY JSON: {"cards":[{"front":string,"back":string,"ref":string}]}\n\n' + ctx(p), max: 6000 }),
       verify: (p, d) => verifyPrompt(p, d, 'json'),
-      final: (p, d, v) => { const s = pick(d, v, 'cards'); const cs = arr(s.cards).filter(c => c && c.front && c.back).map(c => ({ front: lim(c.front, 300), back: lim(c.back, 600), ref: c.ref ? lim(c.ref, 12) : null })).slice(0, 16); if (!cs.length) throw err('empty'); return { cards: cs, verified: !!(v && Array.isArray(v.cards)) }; }
+      final: (p, d, v) => { const s = pick(d, v, 'cards'); const cs = dedupe(arr(s.cards).filter(c => c && c.front && c.back).map(c => ({ front: lim(c.front, 300), back: lim(c.back, 600), ref: c.ref ? lim(c.ref, 12) : null })), c => c.front).slice(0, 20); if (!cs.length) throw err('empty'); return { cards: cs, verified: !!(v && Array.isArray(v.cards)) }; }
     },
     peerQ: {
       draft: p => ({ system: rules(p), prompt: 'Write ONE conceptual question for Peer Instruction on the material below: a statement or situation where learners often disagree, with 3 options, exactly one correct. Everything in ' + LN[p.lang] + '. Only facts supported by the SOURCES/MATERIAL.\nReturn ONLY JSON: {"q":string,"options":[string,string,string],"answer":0-2,"why":string,"ref":string}\n\n' + ctx(p), max: 900 }),

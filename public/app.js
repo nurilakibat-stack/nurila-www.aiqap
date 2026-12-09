@@ -7,13 +7,14 @@ const safeUrl = u => /^https:\/\/[^\s"'<>]+$/i.test(String(u || '')) ? String(u)
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const cut = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; };
 const I18N = window.AIQAP_I18N, MODES = window.AIQAP_MODES, ORDER = window.AIQAP_MODE_ORDER, TOPICS = window.AIQAP_TOPICS, Engine = window.AIQAPEngine, Parse = window.AIQAPParse, MANI = window.AIQAP_MANIFESTO;
+const Ranks = window.AIQAP_RANKS;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 /* ===== Storage, accounts and sync =====
    Everything is kept in this browser first (works for guests and offline). When the user signs in on the
    AIQAP server, the keys in SYNC_KEYS are pulled from and pushed to their account (GET/PUT /api/state). */
-const SYNC_KEYS = ['prog', 'streak', 'mat', 'savedMats', 'lang', 'pitch', 'lastDemo'];
+const SYNC_KEYS = ['prog', 'streak', 'mat', 'savedMats', 'lang', 'pitch', 'lastDemo', 'cnt'];
 let onStoreSet = null;
 const mem = {};
 const Store = {
@@ -37,12 +38,12 @@ const Auth = {
     if (!r.ok) throw Object.assign(new Error(j.error || 'failed'), { code: j.error || (r.status === 429 ? 'too_many' : 'failed') });
     return j;
   },
-  async register(name, email, password) { const j = await Auth.call('register', { name, email, password }); Auth.user = j.user; await Sync.pull(true); },
-  async login(email, password) { const j = await Auth.call('login', { email, password }); Auth.user = j.user; await Sync.pull(true); },
+  async register(name, email, password) { const j = await Auth.call('register', { name, email, password }); Auth.user = j.user; await Sync.pull(true); refreshScore(); },
+  async login(email, password) { const j = await Auth.call('login', { email, password }); Auth.user = j.user; await Sync.pull(true); refreshScore(); },
   async logout() {
     if (Auth.server) { await Sync.flush(); await Auth.call('logout').catch(() => {}); SYNC_KEYS.filter(k => k !== 'lang' && k !== 'pitch').forEach(k => Store.del(k)); }
     else Store.set('profile', null);
-    Auth.user = null; reloadState();
+    Auth.user = null; Score.me = null; reloadState();
   },
   async update(p) { if (Auth.server) { const j = await Auth.call('profile', p); Auth.user = j.user; } else { Auth.user = Object.assign({}, Auth.user, p); Store.set('profile', Auth.user); } },
   async password(old, pw) { await Auth.call('password', { old, password: pw }); }
@@ -88,7 +89,8 @@ const EXTRA_I18N = {
   ru: { myMatsH: 'Мои сохранённые материалы', myMatsEmpty: 'Пока нет сохранённых материалов. Загрузите файл или вставьте текст ниже — он останется здесь навсегда.', myMatDel: 'Удалить материал', myMatDeleted: 'Материал удалён' },
   en: { myMatsH: 'My saved materials', myMatsEmpty: 'No saved materials yet. Upload a file or paste text below — it will stay here permanently.', myMatDel: 'Delete material', myMatDeleted: 'Material deleted' }
 };
-const t = (k, v) => { let s = (I18N[L] && I18N[L][k]) ?? (EXTRA_I18N[L] && EXTRA_I18N[L][k]) ?? I18N.kk[k] ?? EXTRA_I18N.kk[k] ?? k; if (v) for (const x in v) s = s.split('{' + x + '}').join(v[x]); return s; };
+for (const l in (window.AIQAP_I18N_X || {})) EXTRA_I18N[l] = Object.assign(EXTRA_I18N[l] || {}, window.AIQAP_I18N_X[l]);   // texts added in v2.1 (i18n-extra.js)
+const t = (k, v) => { let s = (EXTRA_I18N[L] && EXTRA_I18N[L][k]) ?? (I18N[L] && I18N[L][k]) ?? EXTRA_I18N.kk[k] ?? I18N.kk[k] ?? k; if (v) for (const x in v) s = s.split('{' + x + '}').join(v[x]); return s; };
 const tx = o => o == null ? '' : typeof o === 'string' ? o : (o[L] ?? o.kk ?? '');
 const plRu = (n, a) => { const a10 = n % 10, a100 = n % 100; return a[a10 === 1 && a100 !== 11 ? 0 : a10 >= 2 && a10 <= 4 && (a100 < 10 || a100 >= 20) ? 1 : 2]; };
 const dw = n => L === 'kk' ? n + ' күн' : L === 'ru' ? n + ' ' + plRu(n, ['день', 'дня', 'дней']) : n + (n === 1 ? ' day' : ' days');
@@ -372,8 +374,8 @@ function applyI18n() { document.documentElement.lang = L; $$('[data-i]').forEach
 function renderHeader() {
   $$('.langs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.l === L));
   $('#pitchBtn').setAttribute('aria-pressed', document.documentElement.classList.contains('pitch'));
-  const u = Auth.user, lb = $('#loginBtn'), a = u ? (AV[u.av | 0] || AV[0]) : null;
-  lb.innerHTML = u ? '<span class="av" style="background:' + a[0] + ';color:' + a[1] + '">' + esc((u.name || '?').trim().charAt(0).toUpperCase()) + '</span><span class="ln">' + esc(u.name) + '</span>'
+  const u = Auth.user, lb = $('#loginBtn');
+  lb.innerHTML = u ? avHTML(u, Score.me ? Score.me.lvl | 0 : 0) + '<span class="ln">' + esc(u.name) + '</span>'
     : icon('iu', 'ui') + '<span class="ln">' + esc(t('login')) + '</span>';
   lb.setAttribute('aria-label', u ? t('pT') + ': ' + u.name : t('login'));
 }
@@ -389,14 +391,14 @@ function accountModal() {
   if (!Auth.server) return profileModal();
   const u = Auth.user;
   if (u) {
-    const a = AV[u.av | 0] || AV[0];
-    openModal('<h2>' + esc(t('pT')) + '</h2><div class="acc"><span class="av" style="background:' + a[0] + ';color:' + a[1] + '">' + esc(u.name.charAt(0).toUpperCase()) + '</span><div><b>' + esc(u.name) + '</b><small>' + esc(u.email) + '</small></div></div><p class="note" style="margin-bottom:.8rem">✓ ' + esc(t('syncOn')) + '</p>' +
+    const lv = Score.me ? Score.me.lvl | 0 : 0;
+    openModal('<h2>' + esc(t('pT')) + '</h2><div class="acc">' + avHTML(u, lv, 'big') + '<div><b>' + esc(u.name) + '</b><small>' + esc(u.email) + '</small><small>' + esc(lvName(lv)) + (Score.me ? ' · ' + Score.me.total + ' ' + esc(t('xpUnit')) : '') + '</small></div></div><p class="note" style="margin-bottom:.8rem">✓ ' + esc(t('syncOn')) + '</p>' +
       '<form id="pf"><label>' + esc(t('pName')) + '<input class="field" type="text" id="pn" maxlength="40" required value="' + esc(u.name) + '"></label><fieldset><legend>' + esc(t('pAva')) + '</legend><div class="avs">' +
-      AV.map((c, i) => '<label class="avo"><input type="radio" name="av" value="' + i + '"' + (i === (u.av | 0) ? ' checked' : '') + '><span style="background:' + c[0] + ';color:' + c[1] + '">' + esc(u.name.charAt(0).toUpperCase()) + '</span></label>').join('') + '</div></fieldset><div class="mact"><button class="btn">' + esc(t('pSave')) + '</button></div></form>' +
+      AV.map((c, i) => '<label class="avo"><input type="radio" name="av" value="' + i + '"' + (i === (u.av | 0) ? ' checked' : '') + '><span style="background:' + c[0] + ';color:' + c[1] + '">' + esc(u.name.charAt(0).toUpperCase()) + '</span></label>').join('') + '</div></fieldset><label class="chk"><input type="checkbox" id="phide"' + (u.hide ? ' checked' : '') + '> ' + esc(t('rankHide')) + '</label><p class="note">' + esc(t('rankHideNote')) + '</p><div class="mact"><button class="btn">' + esc(t('pSave')) + '</button></div></form>' +
       '<details><summary>' + esc(t('chPw')) + '</summary><form id="pwf" class="auth" style="margin-top:.7rem"><label>' + esc(t('oldPw')) + '<input class="field" type="password" id="op" autocomplete="current-password" required></label><label>' + esc(t('newPw')) + ' <span class="hint">' + esc(t('pwHint')) + '</span><input class="field" type="password" id="np" autocomplete="new-password" minlength="8" required></label><p class="err" id="pwErr" role="alert"></p><div class="mact"><button class="btn2">' + esc(t('chPw')) + '</button></div></form></details>' +
       '<div class="mact"><button type="button" class="btn3" id="out">' + esc(t('logout')) + '</button></div>', t('pT'));
     $('#pn').addEventListener('input', e => { const ch = (e.target.value.trim() || 'A').charAt(0).toUpperCase(); $$('.avo span').forEach(s => { s.textContent = ch; }); });
-    $('#pf').addEventListener('submit', async e => { e.preventDefault(); const name = $('#pn').value.trim(); if (!name) return; try { await Auth.update({ name, av: +((($('input[name=av]:checked') || {}).value) || 0) }); renderHeader(); closeModal(); toast(t('saved')); } catch (err) { toast(authErr(err.code)); } });
+    $('#pf').addEventListener('submit', async e => { e.preventDefault(); const name = $('#pn').value.trim(); if (!name) return; try { await Auth.update({ name, av: +((($('input[name=av]:checked') || {}).value) || 0), hide: !!$('#phide').checked }); renderHeader(); closeModal(); toast(t('saved')); } catch (err) { toast(authErr(err.code)); } });
     $('#pwf').addEventListener('submit', async e => { e.preventDefault(); const np = $('#np').value; if (np.length < 8) { $('#pwErr').textContent = t('errPw'); return; } try { await Auth.password($('#op').value, np); $('#pwErr').textContent = ''; e.target.reset(); toast(t('pwChanged')); } catch (err) { $('#pwErr').textContent = authErr(err.code); } });
     $('#out').addEventListener('click', async () => { closeModal(); await Auth.logout(); renderHeader(); });
     return;
@@ -445,7 +447,7 @@ function riskBanner() { const c = calc(); return c.risk ? '<div class="riskb">' 
 function pageHome(el) {
   const steps = [['ib', 's1T', 's1D', '#/material'], ['ig', 's2T', 's2D', '#/modes'], ['i2', 's3T', 's3D', '#/mode/socratic']];
   el.innerHTML = '<section class="hero"><div class="wrap"><div class="rv" style="--i:0">' + riskBanner() + '<h1>' + esc(t('heroT')) + '</h1><p class="motto">' + qm(200) + '<span>' + esc(t('motto')) + '</span></p><p class="lead">' + esc(t('heroP')) + '</p>' +
-    '<div class="cta"><a class="btn big" href="#/material">' + esc(t('heroCta1')) + icon('ir') + '</a><a class="btn3 big" href="#/modes">' + esc(t('heroCta2')) + '</a></div></div>' + emblemSVG() + '</div></section><div class="orn-b"></div>' +
+    '<div class="cta"><a class="btn big" href="#/material">' + esc(t('heroCta1')) + icon('ir') + '</a><a class="btn3 big" href="#/modes">' + esc(t('heroCta2')) + '</a></div></div>' + emblemSVG() + '</div></section><div class="orn-b"></div>' + videoSlot() +
     '<section class="band"><div class="wrap">' + sh(t('howT'), 0) + '<div class="steps">' + steps.map((s, i) => '<a class="card step rv frame" style="--i:' + (i + 1) + '" href="' + s[3] + '"><span class="n">' + icon(s[0]) + '</span><h3>' + (i + 1) + '. ' + esc(t(s[1])) + '</h3><p>' + esc(t(s[2])) + '</p><span class="go">' + esc(t('start')) + icon('ir') + '</span></a>').join('') + '</div></div></section>' +
     divider() +
     '<section class="band"><div class="wrap trust"><div class="rv" style="--i:1">' + sh(t('trustT'), 150) + '<p class="lead">' + esc(t('trustP')) + '</p></div><div class="card frame rv" style="--i:2" id="trustDemo"></div></div></section>' +
@@ -477,7 +479,8 @@ function pageMaterial(el) {
     '<p class="note" id="sNote" style="margin-top:.5rem"></p><p class="note" id="sMsg" aria-live="polite" style="color:var(--cod);font-weight:500"></p><ul class="srcs" id="srcs"></ul></div>' +
     '<div id="pO" role="tabpanel" hidden>' +
     '<div id="myMatsWrap" style="margin-bottom:1.6rem"><h3 style="margin-bottom:.7rem">' + esc(t('myMatsH')) + '</h3><div class="topics" id="myMats"></div><p class="note" id="myMatsEmpty" hidden>' + esc(t('myMatsEmpty')) + '</p></div>' +
-    '<label class="drop" id="drop">' + icon('iup') + '<b>' + esc(t('dropT')) + '</b><span class="note">' + esc(t('dropF')) + '</span><input type="file" id="file" accept=".txt,.md,.docx,.pptx,.pdf"></label>' +
+    '<label class="drop" id="drop">' + icon('iup') + '<b>' + esc(t('dropT')) + '</b><span class="note">' + esc(t('dropF')) + '</span><input type="file" id="file" multiple accept=".txt,.md,.docx,.pptx,.pdf,.png,.jpg,.jpeg,.webp,image/*"></label>' +
+    '<ul class="fq" id="fq"></ul><p class="note" id="ocrNote" hidden></p>' +
     '<p class="note" id="pMsg" aria-live="polite" style="margin-top:.6rem"></p><div id="pv" hidden><h3 style="margin-top:1rem">' + esc(t('preview')) + ': <span id="pvN"></span></h3><ul class="chunks" id="chunks"></ul><div class="row" style="margin-top:.7rem"><button type="button" class="btn" id="useP">' + esc(t('useOwn')) + '</button></div></div>' +
     '<h3 style="margin:1.6rem 0 .6rem">' + esc(t('pasteT')) + '</h3><label class="sr" for="paste">' + esc(t('pasteT')) + '</label><textarea class="field" id="paste" placeholder="' + esc(t('pastePh')) + '"></textarea>' +
     '<div class="row" style="margin-top:.6rem"><button type="button" class="btn2" id="useT">' + esc(t('usePaste')) + '</button><button type="button" class="btn3" id="demoN">' + icon('id') + esc(t('demoNotes')) + '</button></div><p class="note" style="margin-top:.8rem">' + esc(t('ownNote')) + '</p></div>' +
@@ -543,17 +546,50 @@ function pageMaterial(el) {
     $('#chunks', el).innerHTML = pending.chunks.slice(0, 80).map(c => '<li><span class="lab">' + esc(Parse.label(c.loc, L)) + '</span><span>' + esc(cut(c.text, 180)) + '</span></li>').join('');
   };
   const accept = (name, res) => { pending = { name, sig: name.length + ':' + res.chunks.length + ':' + res.chunks[0].text.slice(0, 40), chunks: res.chunks }; showPending(); };
-  const readFile = async f => {
-    if (!f) return; const m = $('#pMsg', el); m.innerHTML = '<span class="spin"></span> ' + esc(t('parsing'));
-    try { const r = await Parse.file(f); m.textContent = t('parsed', { n: r.chunks.length }); accept(f.name, r); }
-    catch (err) { pending = null; showPending(); m.textContent = err.code === 'big' ? t('parseBig') : err.code === 'empty' ? t('parseEmpty') : t('parseErr'); }
+  /* several files at once: each is read on its own, then the pieces go into one material (every piece remembers its file) */
+  const MAX_FILES = 8, MAX_TOTAL = 900;
+  let queue = [], seq = 0;
+  const combine = () => {
+    const ok = queue.filter(q => q.chunks); if (!ok.length) { pending = null; showPending(); return; }
+    const per = Math.max(30, Math.floor(MAX_TOTAL / ok.length)); let n = 0, out = [];
+    ok.forEach(q => q.chunks.slice(0, per).forEach(c => { out.push({ id: 'c' + (++n), loc: ok.length > 1 ? Object.assign({}, c.loc, { f: cut(q.name, 28) }) : c.loc, text: c.text }); }));
+    const name = ok.length === 1 ? ok[0].name : cut(ok[0].name, 24) + ' +' + (ok.length - 1);
+    pending = { name, sig: ok.map(q => q.name.length + ':' + q.chunks.length).join('|') + ':' + out[0].text.slice(0, 40), chunks: out }; showPending();
+    $('#pvN', el).textContent = name + ' · ' + t('fqTotal', { n: out.length, f: ok.length });
   };
-  $('#file', el).addEventListener('change', e => { readFile(e.target.files && e.target.files[0]); e.target.value = ''; });
+  const renderQ = () => {
+    $('#fq', el).innerHTML = queue.map(q => '<li class="' + (q.err ? 'bad' : q.chunks ? 'ok' : '') + '"><span class="fn"></span><small>' + (q.err ? esc(q.err) : q.chunks ? esc(t('parsed', { n: q.chunks.length })) : '<span class="spin"></span> ' + esc(q.note || t('parsing'))) + '</small><button type="button" class="x" data-fx="' + q.id + '" aria-label="' + esc(t('fqRm')) + '" title="' + esc(t('fqRm')) + '"><svg aria-hidden="true"><use href="#ix"/></svg></button></li>').join('');
+    $$('#fq li', el).forEach((li, i) => { $('.fn', li).textContent = queue[i].name; });
+  };
+  const parseErrText = err => err.code === 'big' ? t('parseBig') : err.code === 'empty' ? (err.scan ? t('parseScan') : t('parseEmpty')) : err.code === 'pwd' ? t('parsePwd') : err.code === 'ocr_off' ? t('parseOcrOff') : err.code === 'ocr_fail' ? t('parseOcrFail') : err.code === 'rate' ? t('parseTooMany') : t('parseErr');
+  const ocrImage = async dataUrl => {
+    const r = await fetch('api/ocr', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ image: dataUrl }) });
+    if (r.status === 429) throw Object.assign(new Error('rate'), { code: 'rate' });
+    if (!r.ok) throw Object.assign(new Error('ocr'), { code: r.status === 503 ? 'ocr_off' : 'ocr_fail' });
+    return String((await r.json()).text || '');
+  };
+  const addFiles = async list => {
+    const files = Array.from(list || []); if (!files.length) return;
+    const room = MAX_FILES - queue.length; const m = $('#pMsg', el); m.textContent = files.length > room ? t('fqMax', { n: MAX_FILES }) : '';
+    const items = files.slice(0, Math.max(0, room)).map(f => ({ id: 'q' + (++seq), name: f.name, f }));
+    queue.push(...items); renderQ();
+    for (const q of items) {
+      if (!el.isConnected) return;
+      try {
+        const r = await Parse.file(q.f, { ocr: AI.mode === 'server' ? ocrImage : null, progress: pr => { q.note = t('fqOcr', { i: pr.i, n: pr.n }); renderQ(); } });
+        q.chunks = r.chunks; q.f = null; q.note = '';
+        if (r.ocr) { const n = $('#ocrNote', el); n.textContent = t('ocrNote', { n: Parse.OCR_PAGES }); n.hidden = false; }
+      } catch (err) { q.err = parseErrText(err); q.f = null; }
+      renderQ(); combine();
+    }
+  };
+  $('#fq', el).addEventListener('click', e => { const x = e.target.closest('[data-fx]'); if (!x) return; queue = queue.filter(q => q.id !== x.dataset.fx); renderQ(); combine(); });
+  $('#file', el).addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
   const drop = $('#drop', el);
   ['dragenter', 'dragover'].forEach(k => drop.addEventListener(k, e => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach(k => drop.addEventListener(k, e => { e.preventDefault(); drop.classList.remove('over'); }));
-  drop.addEventListener('drop', e => readFile(e.dataTransfer.files && e.dataTransfer.files[0]));
-  $('#useP', el).addEventListener('click', () => { if (!pending) return; addOrSelectOwnMat({ name: pending.name, sig: pending.sig, chunks: pending.chunks }); render(); toast(t('ownSet')); });
+  drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
+  $('#useP', el).addEventListener('click', () => { if (!pending) return; addOrSelectOwnMat({ name: pending.name, sig: pending.sig, chunks: pending.chunks }); queue = []; renderQ(); pending = null; showPending(); $('#ocrNote', el).hidden = true; $('#pMsg', el).textContent = ''; render(); toast(t('ownSet')); });
   $('#useT', el).addEventListener('click', () => { const v = $('#paste', el).value.trim(); if (v.length < 60) { toast(t('parseEmpty')); return; } try { const r = Parse.text(v); accept(t('pasteT'), r); addOrSelectOwnMat({ name: cut(v.split('\n')[0], 40), sig: pending.sig, chunks: r.chunks }); render(); toast(t('ownSet')); } catch (err) { toast(t('parseErr')); } });
   $('#demoN', el).addEventListener('click', () => { const tp = demoTopic(); $('#paste', el).value = t('notesT') + ': ' + tx(tp.t) + '\n\n' + tp.src.map(s => tx(s.f)).join('\n\n'); });
   render();
@@ -562,6 +598,7 @@ function pageMaterial(el) {
 function pageModes(el) {
   el.innerHTML = '<div class="wrap"><div class="ph rv">' + sh(t('modesT'), 0, 'h1') + '<p class="lead">' + esc(t('modesP')) + '</p></div>' +
     '<div class="actbar rv" style="--i:1;margin:0 0 1.4rem"><b>' + esc(t('active')) + ':</b><span class="v">' + esc(matLabel()) + '</span><span class="aist"></span><a class="btn" href="#/material">' + esc(t('changeMat')) + '</a></div>' +
+    '<section class="card frame aidos rv" style="--i:1"><h2>' + icon('lg-icon') + ' ' + esc(t('aidosH')) + '</h2>' + adviceHTML(advice()) + '</section>' +
     '<div class="cards">' + ORDER.map((id, i) => { const m = MODES[id], href = id === 'progress' ? '#/progress' : '#/mode/' + id;
       return '<article class="card mc rv" style="--i:' + (i + 2) + '"><div class="mt"><span class="ic">' + icon(m.ic) + '</span><button type="button" class="ib" data-info="' + id + '" aria-label="' + esc(t('infoH') + ' — ' + tx(m.t)) + '"><span>i</span></button></div><h3>' + esc(tx(m.t)) + '</h3><p>' + esc(tx(m.d)) + '</p><div class="ft2"><a class="btn" href="' + href + '">' + esc(t('start')) + icon('ir') + '</a></div></article>'; }).join('') + '</div></div>';
   setAIStatus();
@@ -579,16 +616,19 @@ function pageMode(el, r) {
 }
 
 /* ===================== MODES ===================== */
-function msgEl(m) {
+function msgEl(m, kind, fb) {
   const w = document.createElement('div'); w.className = 'msg ' + (m.who === 'ai' ? 'ai' : 'me');
   if (m.who === 'ai') { const a = document.createElement('span'); a.className = 'ta'; a.innerHTML = icon('lg-icon'); w.append(a); }
-  const b = document.createElement('div'); b.className = 'bub'; const p = document.createElement('p'); p.textContent = m.text; b.append(p);
+  const b = document.createElement('div'); b.className = 'bub'; const p = document.createElement('p'); p.textContent = m.text;
+  if (m.who === 'ai') { const nm = document.createElement('b'); nm.className = 'who'; nm.textContent = 'Ai-Dos'; b.append(nm); }
+  b.append(p);
   if (m.who === 'ai') {
     const f = document.createElement('div'); f.className = 'meta';
     const tags = [m.demo ? ['d', t('demoBadge')] : m.verified ? ['v', '✓ ' + t('verified')] : ['u', t('unverified')]]; if (m.notIn) tags.push(['n', t('notIn')]);
     tags.forEach(([c, s]) => { const e = document.createElement('span'); e.className = 'tag ' + c; e.textContent = s; f.append(e); });
     if (m.flagged && m.flagged.length) { const d = document.createElement('details'), s = document.createElement('summary'); s.textContent = '⚠ ' + t('flagged') + ' (' + m.flagged.length + ')'; d.append(s); const u = document.createElement('ul'); u.className = 'fl'; m.flagged.forEach(x => { const li = document.createElement('li'); li.textContent = x; u.append(li); }); d.append(u); f.append(d); }
     const r = refsEl(m.refs); if (r) f.append(r); b.append(f);
+    if (fb && !m.demo) { const row = fbRow('tutor', kind); if (row) b.append(row); }
   }
   w.append(b); return w;
 }
@@ -605,7 +645,7 @@ function modeChat(box, kind) {
     '<div class="sact"><button type="button" class="btn2" id="finB"></button>' + (kind === 'case' ? '<button type="button" class="btn3" id="ncB">' + esc(t('newCase')) + '</button>' : '') + '</div>';
   const chat = $('#chat', box), ta = $('#msg', box);
   const busy = () => { $('#sendB', box).disabled = S.busy; ta.disabled = S.busy; const f = $('#finB', box); f.textContent = S.done ? t('finished') : t('finish'); f.disabled = S.done || S.busy; const n = $('#ncB', box); if (n) n.disabled = S.busy; };
-  const draw = () => { chat.textContent = ''; S.msgs.forEach(m => chat.append(msgEl(m))); const l = chat.lastElementChild; if (l && S.msgs.length > 1) l.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' }); };
+  const draw = () => { chat.textContent = ''; S.msgs.forEach((m, i) => chat.append(msgEl(m, kind, i === S.msgs.length - 1))); const l = chat.lastElementChild; if (l && S.msgs.length > 1) l.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' }); };
   const demoTurn = () => kind === 'case' ? { text: tx(CASEQ[Math.min(S.step++, CASEQ.length - 1)]), refs: [], demo: true }
     : (s => ({ text: tx(s.q), refs: demoRefs(tp, s.c), demo: true }))(tp.soc[Math.min(S.step++, tp.soc.length - 1)]);
   async function tutor(opening) {
@@ -627,7 +667,7 @@ function modeChat(box, kind) {
   ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 180) + 'px'; });
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) { e.preventDefault(); $('#comp', box).requestSubmit(); } });
   $('#comp', box).addEventListener('submit', e => { e.preventDefault(); const v = ta.value.trim(); if (!v || S.busy) return; ta.value = ''; ta.style.height = 'auto'; S.msgs.push({ who: 'me', text: v }); S.answered = true; draw(); tutor(false); });
-  $('#finB', box).addEventListener('click', () => { if (!S.answered) { toast(t('needAnswer')); return; } S.done = true; completeDay(kind); busy(); });
+  $('#finB', box).addEventListener('click', () => { if (!S.answered) { toast(t('needAnswer')); return; } S.done = true; completeDay(kind); busy(); showSession(box, { kind, n: S.msgs.filter(m => m.who === 'me').length, c: 0 }); });
   if (kind === 'case') { $('#ncB', box).addEventListener('click', newCase); newCase(); } else { busy(); tutor(true); }
 }
 
@@ -646,17 +686,22 @@ const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { c
 function optsHTML(q) { return '<div class="opts">' + q.options.map((o, i) => '<button type="button" class="opt" data-o="' + i + '"><span class="k">' + String.fromCharCode(65 + i) + '</span><span>' + esc(o) + '</span></button>').join('') + '</div>'; }
 
 function modeTest(box, kind) {
-  const isDiag = kind === 'diag', N = isDiag ? 5 : 6;
+  const isDiag = kind === 'diag';
+  const maxN = () => aiOn() ? 20 : demoTopic().pool.length;       // ready topics hold 9 questions; with the AI server up to 20
+  let N = cntClamp(cntGet(kind, recCount(kind)), maxN()), hinted = false;
   let pool = [], qs = [], answers = [], i = 0, lvl = 2, used = new Set();
   const intro = () => {
-    box.innerHTML = '<div class="card frame"><p class="lead" style="margin:0 0 1rem">' + esc(isDiag ? t('dIntro') : t('qIntro', { n: N })) + '</p><div class="row"><button type="button" class="btn big" id="go">' + esc(t('start')) + icon('ir') + '</button>' + (aiOn() ? '<button type="button" class="btn3" id="regen">' + esc(t('newQs')) + '</button>' : '') + '</div></div>';
-    $('#go', box).onclick = start;
+    N = cntClamp(cntGet(kind, recCount(kind)), maxN());
+    box.innerHTML = '<div class="card frame"><div id="cb"></div><p class="lead" style="margin:0 0 1rem"></p><div class="row"><button type="button" class="btn big" id="go">' + esc(t('start')) + icon('ir') + '</button>' + (aiOn() ? '<button type="button" class="btn3" id="regen">' + esc(t('newQs')) + '</button>' : '') + '</div></div>';
+    const drawCnt = () => { $('#cb', box).innerHTML = cntBar(kind, N, maxN(), recCount(kind)); $('.lead', box).textContent = isDiag ? t('dIntro', { n: N }) : t('qIntro', { n: N }); };
+    $('#cb', box).onclick = e => { const b = e.target.closest('[data-n]'); if (!b || b.disabled) return; N = +b.dataset.n; cntSet(kind, N); drawCnt(); };
+    drawCnt(); $('#go', box).onclick = start;
     const rg = $('#regen', box); if (rg) rg.onclick = () => { Store.set('gen:' + matKey() + ':pool:' + L, null); toast(t('loading')); start(); };
   };
   async function start() {
     box.innerHTML = '<div id="ld"></div>';
-    const g = await loadGen('pool', $('#ld', box)); if (!box.isConnected) return;
-    pool = g.demo ? demoPool(g.tp) : (g.data.questions || []).map(q => Object.assign({}, q));
+    const g = await growGen('pool', 'questions', isDiag ? N + 2 : N, $('#ld', box), 8); if (!box.isConnected) return;
+    pool = g.demo ? demoPool(g.tp) : g.items.map(q => Object.assign({}, q));
     if (pool.length < 3) pool = demoPool(g.tp);
     answers = []; i = 0; lvl = 2; used = new Set();
     qs = isDiag ? [] : (() => { const sh = shuffle(pool), bySub = {}, out = []; sh.forEach(q => { (bySub[q.sid || q.sub] = bySub[q.sid || q.sub] || []).push(q); }); const groups = Object.values(bySub); for (let r = 0; out.length < Math.min(N, sh.length); r++) groups.forEach(gq => { if (gq[r] && out.length < N) out.push(gq[r]); }); return out; })();
@@ -664,21 +709,26 @@ function modeTest(box, kind) {
   }
   const pickDiag = () => { for (const d of [0, 1, -1, 2, -2]) { const c = pool.filter((q, k) => !used.has(k) && q.level === lvl + d); if (c.length) { const q = c[Math.floor(Math.random() * c.length)]; used.add(pool.indexOf(q)); return q; } } return null; };
   function ask() {
-    const q = isDiag ? pickDiag() : qs[i]; const total = isDiag ? N : qs.length;
+    const q = isDiag ? pickDiag() : qs[i]; const total = isDiag ? Math.min(N, pool.length) : qs.length; hinted = false;
     if (!q || i >= total) return result();
     const dots = isDiag ? '<span class="lvl" title="' + esc(t('dLevel')) + '">' + esc(t('dLevel')) + ': ' + [1, 2, 3].map(k => '<i class="' + (k <= q.level ? 'on' : '') + '"></i>').join('') + '</span>' : '';
-    box.innerHTML = '<div class="card qbox"><div class="qtop"><span>' + esc(isDiag ? t('dQ', { i: i + 1 }) : (i + 1) + ' / ' + total) + '</span><span class="pbar"><i style="width:' + (i / total * 100) + '%"></i></span>' + dots + '</div><p class="qq"></p>' + optsHTML(q) + '<div id="fb"></div></div>';
+    box.innerHTML = '<div class="card qbox"><div class="qtop"><span>' + esc(isDiag ? t('dQ', { i: i + 1, n: total }) : (i + 1) + ' / ' + total) + '</span><span class="pbar"><i style="width:' + (i / total * 100) + '%"></i></span>' + dots + '</div><p class="qq"></p>' + (q.hint ? '<button type="button" class="hintb" id="hb">💡 ' + esc(t('hintBtn')) + '</button><p class="hintt" id="ht" hidden></p>' : '') + optsHTML(q) + '<div id="fb"></div></div>';
     $('.qq', box).textContent = q.q;
+    const hb = $('#hb', box); if (hb) hb.onclick = () => { const h = $('#ht', box); h.textContent = q.hint; h.hidden = false; hb.disabled = true; hinted = true; };
     $$('.opt', box).forEach(b => b.onclick = () => answer(q, +b.dataset.o));
     $('.opt', box).focus();
   }
   function answer(q, k) {
-    const ok = k === q.answer; answers.push({ q, k, ok, level: q.level });
+    const ok = k === q.answer; answers.push({ q, k, ok, level: q.level, hinted }); const was = lvl;
     $$('.opt', box).forEach(b => { b.disabled = true; const o = +b.dataset.o; if (o === q.answer) b.classList.add('right'); else if (o === k) b.classList.add('bad'); });
     addSub(q, ok); if (!ok) addMistake(q, k, kind);
     const fb = $('#fb', box); fb.innerHTML = '<div class="fbk"><p><b class="' + (ok ? 'ok' : 'no') + '">' + esc(ok ? t('correct') : t('wrong')) + '</b> ' + (ok ? '' : esc(t('rightIs')) + ' <b>' + esc(q.options[q.answer]) + '</b>') + '</p><p class="note" style="margin-top:.3rem"></p><div class="meta"></div></div><div class="sact"><button type="button" class="btn" id="nx">' + esc(t('next')) + icon('ir') + '</button></div>';
     $('.fbk .note', fb).textContent = q.why || ''; const r = refsEl([q.ref]); if (r) $('.fbk .meta', fb).append(r);
-    if (isDiag) lvl = ok ? Math.min(3, lvl + 1) : Math.max(1, lvl - 1);
+    // why my choice was tempting but wrong; a hint note; what happens to the next question (diagnostic)
+    const after = (cls, parts) => { const p = document.createElement('p'); p.className = cls; parts.forEach(x => p.append(x)); $('.fbk .note', fb).after(p); return p; };
+    if (isDiag) { lvl = ok ? Math.min(3, lvl + 1) : Math.max(1, lvl - 1); if (lvl !== was) after('note dnote', [document.createTextNode('→ ' + t(ok ? 'dUp' : 'dDown'))]); }
+    if (ok && hinted) after('note', [document.createTextNode('💡 ' + t('hintOk'))]);
+    if (!ok && q.wrongWhy && q.wrongWhy[k]) { const b = document.createElement('b'); b.textContent = t('whyNot') + ': '; after('wnote', [b, document.createTextNode(q.wrongWhy[k])]); }
     i++; $('#nx', box).onclick = ask; $('#nx', box).focus();
   }
   function result() {
@@ -699,7 +749,7 @@ function modeTest(box, kind) {
     requestAnimationFrame(() => $$('.tr i', box).forEach(x => { x.style.width = x.dataset.w + '%'; }));
     const tc = $('#toC', box); if (tc) tc.onclick = () => { let k = 0; wrongs.forEach(m => { if (mistakeToCard(m)) k++; }); toast(t('qCarded', { n: k })); tc.disabled = true; };
     $('#again', box).onclick = intro;
-    completeDay(kind);
+    completeDay(kind); showSession(box, { kind, n, c, lv: isDiag ? (answers.length ? lvl : 1) : 0 });
   }
   intro();
 }
@@ -727,7 +777,7 @@ function modePeer(box) {
       if (!demo && aiOn()) { try { m = await aiRun('peerCounter', { lang: L, material: matPayload(), peer: Object.assign({ q: q.q, options: q.options, answer: q.answer }, P) }, chk); } catch (e) { aiFail(e); } }
       if (!box.isConnected) return;
       if (!m) { await chk.demo(); m = { text: tx((q.ctr || tp.peer.ctr)[P.choice1] || tp.peer.ctr[0]), refs: [], demo: true }; await chk.done('demo'); } else await chk.done(m.verified ? 'ok' : 'plain');
-      chk.remove(); P.counter = m.text; chat.append(msgEl(Object.assign({ who: 'ai' }, m))); step2(chat);
+      chk.remove(); P.counter = m.text; chat.append(msgEl(Object.assign({ who: 'ai' }, m), 'peer', false)); step2(chat);
     };
   }
   function step2(chat) {
@@ -750,9 +800,9 @@ function modePeer(box) {
       $('.psteps', box).outerHTML = steps(3);
       const res = document.createElement('div'); res.className = 'fbk'; res.innerHTML = '<p><b class="' + (ok ? 'ok' : 'no') + '"></b> · <span></span></p><div class="chat"></div><div class="sact"><button type="button" class="btn2" id="pn">' + esc(t('pNew')) + '</button></div>';
       $('b', res).textContent = ok ? t('pRight') : t('pWrongF'); $('p span', res).textContent = kept ? t('pKept') : t('pChanged');
-      $('.chat', res).append(msgEl(Object.assign({ who: 'ai' }, m))); card.append(res);
+      $('.chat', res).append(msgEl(Object.assign({ who: 'ai' }, m), 'peer', true)); card.append(res);
       $('#pn', res).onclick = () => { if (!demo) Store.set('gen:' + matKey() + ':peerQ:' + L, null); load(); };
-      completeDay('peer');
+      completeDay('peer'); showSession(card, { kind: 'peer', n: 1, c: ok ? 1 : 0 });
     };
   }
   load();
@@ -761,14 +811,19 @@ function modePeer(box) {
 /* ----- Flashcards with spaced repetition ----- */
 function modeFlash(box) {
   let deck = [], queue = [], cur = null, reviewed = 0, counted = false;
+  const bar = document.createElement('div'), area = document.createElement('div'); box.append(bar, area);   // the number of cards, then the cards
+  const maxN = () => aiOn() ? 20 : demoTopic().cards.length;
+  let N = cntClamp(cntGet('flash', recCount('flash')), maxN());
+  const drawBar = () => { N = cntClamp(N, maxN()); bar.innerHTML = cntBar('flash', N, maxN(), recCount('flash')); };
+  bar.onclick = e => { const b = e.target.closest('[data-n]'); if (!b || b.disabled) return; N = +b.dataset.n; cntSet('flash', N); drawBar(); reviewed = 0; counted = false; load(); };
   const IV = { h: 60e3, m: 864e5, e: 4 * 864e5 };
   function nextDue() { const ds = deck.map(c => (prog.srs[c.id] || {}).due || 0).filter(d => d > Date.now()); return ds.length ? Math.min(...ds) : 0; }
   const fmt = ms => { const d = new Date(ms), now = new Date(); const sameDay = d.toDateString() === now.toDateString(); return (sameDay ? '' : d.toLocaleDateString(L === 'kk' ? 'kk-KZ' : L === 'ru' ? 'ru-RU' : 'en-GB', { day: 'numeric', month: 'short' }) + ', ') + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
   async function load() {
-    box.innerHTML = '<div id="ld"></div>';
-    const g = await loadGen('cards', $('#ld', box), { n: 8 }); if (!box.isConnected) return;
+    area.innerHTML = '<div id="ld"></div>';
+    const g = await growGen('cards', 'cards', N, $('#ld', area), 10); if (!box.isConnected) return;
     const key = contentKey();
-    const base = g.demo ? g.tp.cards.map((c, i) => ({ id: 'd:' + g.tp.id + ':' + i, f: tx(c.f), b: tx(c.b), ref: c.r })) : (g.data.cards || []).map((c, i) => ({ id: 'g:' + matKey() + ':' + i, f: c.front, b: c.back, ref: c.ref }));
+    const base = g.demo ? g.tp.cards.map((c, i) => ({ id: 'd:' + g.tp.id + ':' + i, f: tx(c.f), b: tx(c.b), ref: c.r })) : g.items.slice(0, N).map((c, i) => ({ id: 'g:' + matKey() + ':' + i, f: c.front, b: c.back, ref: c.ref }));
     deck = base.concat(prog.ucards.filter(u => u.key === key).map(u => ({ id: u.id, f: u.f, b: u.b, ref: u.ref, mine: true })));
     queue = deck.filter(c => !prog.srs[c.id] || prog.srs[c.id].due <= Date.now()); show();
   }
@@ -776,12 +831,12 @@ function modeFlash(box) {
     cur = queue.shift();
     if (!cur) {
       const nd = nextDue();
-      box.innerHTML = '<div class="card frame" style="text-align:center"><p class="qq">' + esc(reviewed ? t('fcDone', { n: reviewed }) : t('fcEmpty')) + '</p><p class="note">' + esc(t('fcDeck', { n: deck.length })) + (nd ? ' · ' + esc(t('fcNext', { t: fmt(nd) })) : '') + '</p><div class="sact" style="justify-content:center"><button type="button" class="btn2" id="all">' + esc(t('fcAll')) + '</button><a class="btn3" href="#/progress">' + esc(t('schedT')) + '</a></div></div>';
+      area.innerHTML = '<div class="card frame" style="text-align:center"><p class="qq">' + esc(reviewed ? t('fcDone', { n: reviewed }) : t('fcEmpty')) + '</p><p class="note">' + esc(t('fcDeck', { n: deck.length })) + (nd ? ' · ' + esc(t('fcNext', { t: fmt(nd) })) : '') + '</p><div class="sact" style="justify-content:center"><button type="button" class="btn2" id="all">' + esc(t('fcAll')) + '</button><a class="btn3" href="#/progress">' + esc(t('schedT')) + '</a></div></div>';
       $('#all', box).onclick = () => { queue = shuffle(deck); show(); };
-      if (reviewed && !counted) { counted = true; completeDay('flash'); }
+      if (reviewed && !counted) { counted = true; completeDay('flash'); showSession(area, { kind: 'flash', n: reviewed, c: 0 }); }
       return;
     }
-    box.innerHTML = '<div class="qtop"><span>' + esc(t('fcDue', { n: queue.length + 1 })) + '</span><span class="note">' + esc(t('fcFlip')) + '</span></div>' +
+    area.innerHTML = '<div class="qtop"><span>' + esc(t('fcDue', { n: queue.length + 1 })) + '</span><span class="note">' + esc(t('fcFlip')) + '</span></div>' +
       '<div class="fcwrap"><button type="button" class="fcard" id="fc" aria-pressed="false"><span class="face fr"><span class="k">' + esc(cur.mine ? t('fcMine') : t('fcQ')) + '</span><span class="tx"></span></span><span class="face bk"><span class="k">' + esc(t('fcA')) + '</span><span class="tx"></span><span class="src"></span></span></button></div>' +
       '<div class="srs" id="srs" hidden><button type="button" class="btn3 h" data-r="h">' + esc(t('fcHard')) + '</button><button type="button" class="btn3 m" data-r="m">' + esc(t('fcMid')) + '</button><button type="button" class="btn3 e" data-r="e">' + esc(t('fcEasy')) + '</button></div>';
     $('.fr .tx', box).textContent = cur.f; $('.bk .tx', box).textContent = cur.b;
@@ -798,7 +853,7 @@ function modeFlash(box) {
     if (r === 'h') queue.push(cur);
     show();
   }
-  load();
+  drawBar(); load();
 }
 
 /* ----- Recall / Feynman (with microphone) ----- */
@@ -850,7 +905,7 @@ function modeFeynman(box) {
     if (aiOn()) { try { r = await aiRun('feynman', { lang: L, material: matPayload(), aspect: aspName(), text: txt }, chk); } catch (e) { aiFail(e); r = null; } }
     if (!box.isConnected) return;
     if (!r) { await chk.demo(); r = demoFeyn(txt); await chk.done('demo'); } else await chk.done(r.verified ? 'ok' : 'plain');
-    F.res = r; completeDay('feynman'); result();
+    F.res = r; completeDay('feynman'); result(); showSession(box, { kind: 'feynman', n: 1, c: (r.good || []).length });
   }
   const items = arr => arr.length ? '<ul>' + arr.map(i => '<li>' + esc(i.text) + refChips(i.refs) + '</li>').join('') + '</ul>' : '<ul><li>' + esc(t('fNone')) + '</li></ul>';
   function result() {
@@ -867,11 +922,204 @@ function modeFeynman(box) {
   form();
 }
 
+/* ===================== AI-DOS: question counts, advice, points, ranks and rating ===================== */
+const Score = { me: null };      // the signed-in user's score from the server: {xp (this scope), total, wxp, lvl, pct, left, hide, streak, dayXp}
+async function refreshScore() {
+  if (!Auth.server || !Auth.user) { Score.me = null; renderHeader(); return; }
+  try { const r = await fetch('api/leaderboard?scope=week&me=1', { cache: 'no-store' }); if (r.ok) Score.me = (await r.json()).me; } catch (e) { /* offline */ }
+  renderHeader();
+}
+const lvName = i => tx(Ranks.LEVELS[Math.max(0, Math.min(Ranks.LEVELS.length - 1, i | 0))].name);
+
+/* --- profile frame: an ornament ring that gets richer with each rank (viewBox 100×100, the avatar fills the middle) --- */
+function frameInner(i) {
+  const F = Ranks.LEVELS[i].frame, TEAL = '#4FB3AA', DEEP = '#0B4F4C', GOLD = '#D9B26F', SIL = 'url(#gSil)', GLD = 'url(#gGold)';
+  const ring = (r, stroke, w, extra) => '<circle cx="50" cy="50" r="' + r + '" fill="none" stroke="' + stroke + '" stroke-width="' + w + '"' + (extra || '') + '/>';
+  const motifs = (d, n, r, sc, cx, cy, o) => { o = o || {}; let out = ''; for (let k = 0; k < n; k++) out += '<path transform="rotate(' + (k * 360 / n + (o.off || 0)) + ' 50 50) translate(50 ' + (50 - r) + ') scale(' + sc + ') translate(' + (-cx) + ' ' + (-cy) + ')" d="' + d + '" fill="' + (o.fill || 'none') + '" stroke="' + (o.stroke || 'none') + '" stroke-width="' + (o.sw || 1.4) + '" stroke-linecap="round" stroke-linejoin="round"/>'; return out; };
+  if (F === 'felt') return ring(42, TEAL, 7) + ring(42, '#fff', 1.1, ' stroke-dasharray="2.4 3.2"') + ring(47, TEAL, 0.8, ' opacity=".6"');
+  if (F === 'horn') return ring(40.5, TEAL, 3.6) + ring(47.2, GOLD, 0.9) + motifs(QM, 8, 44, 0.42, 20, 8.5, { stroke: DEEP, sw: 2.6 });
+  if (F === 'camel') return ring(40.5, DEEP, 3) + ring(48.4, TEAL, 0.8) + motifs(TT, 10, 44.6, 0.3, 12, 12, { fill: GOLD }) + motifs('M-1.4 0a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0 -2.8 0', 10, 44.6, 1, 0, 0, { fill: TEAL, off: 18 });
+  if (F === 'silver') return ring(40, SIL, 4.4) + ring(47.4, SIL, 1.4) + motifs(QM, 6, 44, 0.4, 20, 8.5, { stroke: SIL, sw: 3.2 }) + motifs(TT, 6, 44, 0.25, 12, 12, { fill: TEAL, off: 30 });
+  if (F === 'gold') return ring(40, GLD, 4.6) + ring(47.6, GLD, 1.3) + motifs(QM, 8, 44, 0.4, 20, 8.5, { stroke: GLD, sw: 3.2 }) + motifs(TT, 8, 44, 0.22, 12, 12, { fill: DEEP, off: 22.5 });
+  /* shanyrak: gold ring + the crown of the yurt on top */
+  const spokes = [0, 60, 120].map(a => '<path d="M0 -4.6V4.6" transform="rotate(' + a + ')" stroke="' + GLD + '" stroke-width="1.2" stroke-linecap="round"/>').join('');
+  return ring(36.6, GLD, 0.8) + ring(40, GLD, 4.6) + ring(47.6, GLD, 1.3) + motifs(QM, 6, 44, 0.4, 20, 8.5, { stroke: GLD, sw: 3.2, off: 30 }) + motifs(TT, 6, 44, 0.22, 12, 12, { fill: DEEP, off: 60 }) +
+    '<g transform="translate(50 6)"><circle r="6.4" fill="#FFF8EE" stroke="' + GLD + '" stroke-width="1.5"/><circle r="4.6" fill="none" stroke="' + GLD + '" stroke-width="1"/>' + spokes + '</g>';
+}
+const avInitial = u => esc((((u && u.name) || '?') + '').trim().charAt(0).toUpperCase() || '?');
+function avHTML(u, lvl, size) {
+  const a = AV[((u && u.av) | 0) % AV.length] || AV[0], i = Math.max(0, Math.min(Ranks.LEVELS.length - 1, lvl | 0));
+  return '<span class="avf' + (size ? ' ' + size : '') + '" data-f="' + Ranks.LEVELS[i].frame + '"><svg class="fr" viewBox="0 0 100 100" aria-hidden="true">' + frameInner(i) + '</svg><span class="av" style="background:' + a[0] + ';color:' + a[1] + '">' + avInitial(u) + '</span></span>';
+}
+
+/* --- how many questions / cards: 5 · 10 · 15 · 20 (Ai-Dos marks the number it recommends) --- */
+const COUNTS = [5, 10, 15, 20];
+const cntGet = (kind, def) => { const c = Store.get('cnt', null) || {}; return COUNTS.includes(c[kind]) ? c[kind] : def; };
+const cntSet = (kind, n) => { Store.set('cnt', Object.assign({}, Store.get('cnt', null) || {}, { [kind]: n })); };
+const cntClamp = (n, max) => { const ok = COUNTS.filter(x => x <= max); return ok.length ? (ok.includes(n) ? n : ok[ok.length - 1]) : Math.max(3, max); };
+function recCount(kind) {
+  if (kind === 'diag') return 5;
+  const e = prog.subs[contentKey()]; let c = 0, n = 0;
+  if (e) for (const sid in e.s) { c += e.s[sid].c; n += e.s[sid].t; }
+  const acc = n >= 6 ? c / n : null;      // how well this material has gone so far decides the size of the next session
+  if (kind === 'flash') return acc !== null && acc < 0.6 ? 5 : acc !== null && acc >= 0.85 ? 15 : 10;
+  return acc === null ? 5 : acc < 0.6 ? 5 : acc < 0.85 ? 10 : 15;
+}
+function cntBar(kind, cur, max, rec) {
+  const ok = COUNTS.filter(x => x <= max); if (ok.length && rec > max) rec = ok[ok.length - 1];   // the star never sits on a button that is switched off
+  return '<div class="cnt"><span class="cl">' + esc(t(kind === 'flash' ? 'cntFlash' : 'cntQ')) + '</span><div class="cb" role="radiogroup" aria-label="' + esc(t(kind === 'flash' ? 'cntFlash' : 'cntQ')) + '">' +
+    COUNTS.map(n => '<button type="button" role="radio" data-n="' + n + '" aria-checked="' + (n === cur) + '"' + (n > max ? ' disabled' : '') + '>' + n + (n === rec ? '<i title="' + esc(t('cntRec')) + '">★</i>' : '') + '</button>').join('') +
+    '</div><span class="note">' + (max < 20 ? esc(t('cntDemoMax', { n: max })) : '★ ' + esc(t('cntRec'))) + '</span></div>';
+}
+const normQ = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 60);
+/* Make sure the saved set holds at least `need` items; missing ones are written in small parallel batches and appended
+   (what already exists never changes, so progress on old cards stays valid). */
+async function growGen(task, listKey, need, box, batch) {
+  const tp = demoTopic();
+  if (!aiOn()) return { demo: true, tp };
+  const key = 'gen:' + matKey() + ':' + task + ':' + L, cached = Store.get(key, null);
+  const have = cached && Array.isArray(cached[listKey]) ? cached[listKey] : [];
+  if (have.length >= need) return { demo: false, items: have, data: cached, tp };
+  const chk = checker(box);
+  try {
+    const missing = need - have.length, parts = Math.ceil(missing / batch), per = Math.ceil(missing / parts);
+    const avoid = have.map(x => cut(x.q || x.front, 140)), subs = [...new Set(have.map(x => x.sub).filter(Boolean))].slice(0, 8);
+    const jobs = Array.from({ length: parts }, (_, k) => aiRun(task, { lang: L, material: matPayload(), n: Math.min(per, missing - k * per), part: k + 1, parts, avoid, subs }, k === 0 ? chk : null));
+    const res = await Promise.allSettled(jobs), got = res.filter(r => r.status === 'fulfilled').map(r => r.value);
+    if (!got.length) throw res[0].reason;
+    const seen = new Set(have.map(x => normQ(x.q || x.front))), add = [];
+    got.forEach(r => (r[listKey] || []).forEach(x => { const k = normQ(x.q || x.front); if (!seen.has(k)) { seen.add(k); add.push(x); } }));
+    const data = Object.assign({}, cached || {}, { [listKey]: have.concat(add), verified: got.every(r => r.verified) && (!cached || cached.verified !== false) });
+    await chk.done(data.verified ? 'ok' : 'plain'); chk.remove();
+    Store.set(key, data);
+    return { demo: false, items: data[listKey], data, tp };
+  } catch (e) { chk.remove(); aiFail(e); return { demo: true, tp }; }
+}
+
+/* --- Ai-Dos advice: simple rules over what the learner has done (no AI call, works in demo mode too) --- */
+function advice() {
+  const key = contentKey(), now = Date.now(), out = [];
+  const e = prog.subs[key], rows = [];
+  if (e) for (const sid in e.s) { const x = e.s[sid]; if (x.t >= 2) rows.push({ name: subName(key, sid, x), p: x.c / x.t }); }
+  rows.sort((a, b) => a.p - b.p);
+  const due = Object.values(prog.srs).filter(s => s.due <= now).length, mist = prog.mistakes.filter(m => m.key === key && !m.carded).length, c = calc();
+  if (!prog.diag[key]) out.push({ txt: t('advDiag'), href: '#/mode/diag', cnt: ['diag', 5] });
+  if (due) out.push({ txt: t('advDue', { n: due }), href: '#/mode/flash' });
+  if (rows[0] && rows[0].p < 0.67) out.push({ txt: t('advWeak', { s: rows[0].name, n: recCount('flash') }), href: '#/mode/flash', cnt: ['flash', recCount('flash')] });
+  if (mist) out.push({ txt: t('advMist', { n: mist }), href: '#/progress' });
+  if (c.risk) out.push({ txt: t('advRisk'), href: '#/mode/quiz', cnt: ['quiz', 5] });
+  if (!out.length) out.push({ txt: t('advGood', { n: recCount('quiz') }), href: '#/mode/quiz', cnt: ['quiz', recCount('quiz')] });
+  return out.slice(0, 3);
+}
+const adviceHTML = list => '<ul class="adv">' + list.map(a => '<li><span>' + esc(a.txt) + '</span><a class="btn2" href="' + a.href + '"' + (a.cnt ? ' data-setcnt="' + a.cnt[0] + ':' + a.cnt[1] + '"' : '') + '>' + esc(t('advGo')) + icon('ir') + '</a></li>').join('') + '</ul>';
+
+/* --- 👍 / 👎 on feedback: the votes are saved on the server (data/feedback.jsonl) --- */
+function fbRow(kind, mode) {
+  if (!Auth.server) return null;
+  const d = document.createElement('div'); d.className = 'fbr';
+  d.innerHTML = '<span>' + esc(t('fbQ')) + '</span><button type="button" data-r="1" aria-label="' + esc(t('fbUp')) + '">👍</button><button type="button" data-r="-1" aria-label="' + esc(t('fbDown')) + '">👎</button>';
+  d.onclick = e => {
+    const b = e.target.closest('[data-r]'); if (!b) return;
+    fetch('api/feedback', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind, mode, lang: L, r: +b.dataset.r }) }).catch(() => {});
+    d.innerHTML = '<span class="okk">✓ ' + esc(t('fbThanks')) + '</span>';
+  };
+  return d;
+}
+
+/* --- after a session: points, level, comparison with everybody and with the bots --- */
+async function postSession(info) {
+  if (!Auth.server) return null;                  // static copy of the site: no server, no points
+  try {
+    const r = await fetch('api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ key: contentKey() }, info)) });
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (!j.guest) { Score.me = Object.assign({}, Score.me || {}, { total: j.xp, wxp: j.wxp, lvl: j.level, pct: Ranks.levelOf(j.xp).pct, left: Ranks.levelOf(j.xp).left, streak: j.streak }); renderHeader(); }
+    return j;
+  } catch (e) { return null; }
+}
+const bonusText = b => b.id === 'streak' ? t('bStreak', { x: b.x }) : b.id === 'repeat' ? t('bRepeat', { x: b.x }) : b.id === 'firstDiag' ? t('bFirst', { p: b.pts }) : b.id === 'levelUp' ? t('bLevel', { p: b.pts }) : b.id === 'dayCap' ? t('bCap', { n: b.pts }) : '';
+const tile = (label, big, sub) => '<div class="tl"><small>' + esc(label) + '</small><b>' + esc(big) + '</b>' + (sub ? '<span>' + esc(sub) + '</span>' : '') + '</div>';
+function cmpHTML(j) {
+  const scored = j.kind === 'quiz' || j.kind === 'diag';
+  let h = '<h3 class="cmph"><span class="ta">' + icon('lg-icon') + '</span>' + esc(t('cmpH')) + '</h3>';
+  if (!j.guest) {
+    h += '<p class="pts"><b>' + esc(j.pts ? t('pts', { n: j.pts }) : t('cmpNoPts')) + '</b>' + (j.bonus || []).map(b => '<span class="tag">' + esc(bonusText(b)) + '</span>').join('') + '</p>';
+    if (j.leveledUp) h += '<div class="lvup">' + avHTML(Auth.user, j.level, 'sm') + '<div><b>' + esc(t('lvlUp', { name: lvName(j.level) })) + '</b><p class="note">' + esc(tx(Ranks.LEVELS[j.level].note)) + '</p></div></div>';
+  }
+  let tiles = '';
+  if (scored) {
+    tiles += tile(t('cmpYou'), j.pct + '%');
+    if (j.cmp) tiles += tile(t(j.cmp.scope === 'topic' ? 'cmpAvg' : 'cmpAvgAll', { n: j.cmp.n }), j.cmp.avg + '%', t('cmpBetter', { p: j.cmp.pctile }));
+    else tiles += '<div class="tl"><small>' + esc(t('cmpAvgT')) + '</small><span>' + esc(t('cmpFew')) + '</span></div>';
+    if (j.botsTotal) tiles += tile(t('cmpBots'), j.botsBeat + ' / ' + j.botsTotal, t('cmpBotsV', { a: j.botsBeat, b: j.botsTotal }));
+  }
+  if (!j.guest) { const d = j.rankWeekBefore - j.rankWeek; tiles += tile(t('cmpWeek'), j.rankWeek + ' / ' + j.ofWeek, d > 0 ? '↑' + d : ''); }
+  if (tiles) h += '<div class="tiles">' + tiles + '</div>';
+  h += '<div class="sact">' + (j.guest ? '<button type="button" class="btn" data-acc>' + esc(t('cmpSignIn')) + '</button>' : '') + (Auth.user ? '<a class="btn2" href="#/progress/rating">' + esc(t('cmpOpen')) + icon('ir') + '</a>' : '') + '</div>';
+  return h;
+}
+async function showSession(box, info) {
+  const slot = document.createElement('div'); slot.className = 'card frame cmp'; slot.hidden = true; box.append(slot);
+  const j = await postSession(info); if (!j || !slot.isConnected) { slot.remove(); return; }
+  slot.innerHTML = cmpHTML(j); const f = fbRow('result', info.kind); if (f) slot.append(f); slot.hidden = false;
+}
+
+/* --- video guide on the home page (settings in config.js) --- */
+function videoSlot() {
+  const v = window.AIQAP_VIDEOS || {}, raw = String(v[L] || v.kk || v.ru || v.en || '').trim(); if (!raw) return '';
+  const yt = (/(?:youtu\.be\/|[?&]v=|embed\/)([\w-]{6,20})/.exec(raw) || (/^[\w-]{6,20}$/.test(raw) ? [0, raw] : null)), file = /^(\/|https:\/\/)[^\s"'<>]+\.(mp4|webm)(\?[^\s"'<>]*)?$/i.test(raw);
+  if (!yt && !file) return '';
+  const body = file ? '<video controls preload="metadata" playsinline src="' + esc(raw) + '"></video>'
+    : '<button type="button" class="vplay" data-yt="' + esc(yt[1]) + '" aria-label="' + esc(t('vidPlay')) + '"><img src="https://i.ytimg.com/vi/' + esc(yt[1]) + '/hqdefault.jpg" alt=""><span aria-hidden="true">▶</span></button>';
+  return '<section class="band" id="vid"><div class="wrap">' + sh(t('vidH'), 0) + '<p class="lead">' + esc(t('vidP')) + '</p><div class="vid card frame rv">' + body + '</div></div></section>';
+}
+
+/* --- the progress page: my rank, the ladder and the leaderboard --- */
+const fmtLeft = ms => { const m = Math.max(0, Math.round(ms / 6e4)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60); return d ? d + ' ' + t('unitD') + ' ' + h + ' ' + t('unitH') : (h || 1) + ' ' + t('unitH'); };
+function ladderHTML(cur) {
+  return '<ol class="ladder">' + Ranks.LEVELS.map((lv, i) => '<li class="' + (i < cur ? 'done' : i === cur ? 'now' : 'lock') + '">' + avHTML(Auth.user || { name: '★', av: 0 }, i, 'sm') + '<b>' + esc(tx(lv.name)) + '</b><small>' + lv.xp + ' ' + esc(t('xpUnit')) + '</small></li>').join('') + '</ol>';
+}
+function drawLevel(el) {
+  const box = $('#lvc', el); if (!box) return;
+  const m = Score.me, head = '<h2>' + esc(t('lvlH')) + '</h2>';
+  if (!Auth.server) { box.innerHTML = head + '<p class="note">' + esc(t('lvlOffline')) + '</p>' + ladderHTML(-1); return; }
+  if (!Auth.user || !m) { box.innerHTML = head + '<p>' + esc(t('lvlGuest')) + '</p><div class="sact"><button type="button" class="btn" data-acc>' + esc(t('login')) + '</button></div>' + ladderHTML(-1); return; }
+  const lv = Ranks.levelOf(m.total), nxt = lv.next;
+  box.innerHTML = '<div class="lvh">' + avHTML(Auth.user, lv.i, 'big') + '<div class="lvt">' + head + '<p class="lvn">' + esc(tx(lv.cur.name)) + '</p><p class="note">' + esc(tx(lv.cur.note)) + '</p>' +
+    '<div class="xpb" role="progressbar" aria-valuenow="' + lv.pct + '" aria-valuemin="0" aria-valuemax="100"><i style="width:' + lv.pct + '%"></i></div>' +
+    '<p class="note"><b>' + m.total + '</b> ' + esc(t('xpUnit')) + ' · ' + esc(nxt ? t('lvlNext', { n: lv.left, name: tx(nxt.name) }) : t('lvlMax')) + '</p></div></div><h3 class="lvp">' + esc(t('lvlPath')) + '</h3>' + ladderHTML(lv.i);
+}
+let ratingScope = 'week';
+async function drawRating(el) {
+  const box = $('#rating', el); if (!box) return;
+  const head = '<h2>' + esc(t('rankH')) + '</h2>';
+  if (!Auth.server) { box.innerHTML = head + '<p class="note">' + esc(t('lvlOffline')) + '</p>'; return; }
+  box.innerHTML = head + '<p class="note"><span class="spin"></span></p>';
+  let j; try { const r = await fetch('api/leaderboard?scope=' + ratingScope, { cache: 'no-store' }); if (!r.ok) throw 0; j = await r.json(); } catch (e) { box.innerHTML = head + '<p class="note">' + esc(t('aiErr')) + '</p>'; return; }
+  if (!box.isConnected) return;
+  const row = e => '<li class="lbr' + (e.me ? ' me' : '') + (e.bot ? ' bot' : '') + '"><span class="rk">' + e.rank + '</span>' + avHTML({ name: e.anon ? '?' : e.name, av: e.av }, e.lvl, 'sm') +
+    '<span class="nm"><b>' + esc(e.anon ? t('anon') : e.name) + '</b>' + (e.me ? ' <span class="tag v">' + esc(t('rankYou')) + '</span>' : '') + (e.bot ? ' <span class="tag d">' + esc(t('botTag')) + '</span>' : '') + '<small>' + esc(lvName(e.lvl)) + '</small></span><b class="xp">' + e.xp + '</b></li>';
+  let rows = ''; j.entries.forEach((e, i) => { if (i > 0 && e.rank !== j.entries[i - 1].rank + 1) rows += '<li class="gap" aria-hidden="true">⋯</li>'; rows += row(e); });
+  box.innerHTML = head + '<div class="tabs" role="tablist"><button type="button" role="tab" data-rs="week" aria-selected="' + (j.scope === 'week') + '">' + esc(t('rankWeek')) + '</button><button type="button" role="tab" data-rs="all" aria-selected="' + (j.scope === 'all') + '">' + esc(t('rankAll')) + '</button></div>' +
+    '<p class="note">' + esc(j.scope === 'week' ? t('rankReset', { t: fmtLeft(j.resetsIn) }) + ' · ' : '') + esc(t('rankReal', { n: j.real })) + '</p>' +
+    (rows ? '<ol class="lb">' + rows + '</ol>' : '<p class="note">' + esc(t('rankEmpty')) + '</p>') + '<p class="note">' + esc(t('rankBotNote')) + '</p>' +
+    (Auth.user ? '<label class="chk"><input type="checkbox" id="hideN"' + (Auth.user.hide ? ' checked' : '') + '> ' + esc(t('rankHide')) + '</label><p class="note">' + esc(t('rankHideNote')) + '</p>' : '<div class="sact"><button type="button" class="btn" data-acc>' + esc(t('rankLogin')) + '</button></div>');
+  $$('[data-rs]', box).forEach(b => b.onclick = () => { ratingScope = b.dataset.rs; drawRating(el); });
+  const hn = $('#hideN', box); if (hn) hn.onchange = async () => { try { await Auth.update({ hide: hn.checked }); toast(t('saved')); } catch (e) { toast(t('errNet')); } drawRating(el); };
+}
+async function initScore(el) {
+  drawLevel(el); drawRating(el);
+  if (Auth.user) { await refreshScore(); if (!el.isConnected) return; drawLevel(el); }
+  if (/\/rating$/.test(location.hash)) setTimeout(() => { const r = $('#rating', el); if (r) r.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }); }, 450);
+}
+
 /* ===================== PROGRESS PAGE ===================== */
 let calY = new Date().getFullYear(), calMo = new Date().getMonth();
 function pageProgress(el) {
   const accBar = Auth.server ? (Auth.user ? '<p class="note rv" style="margin:-.4rem 0 1.2rem">✓ ' + esc(t('syncOn')) + '</p>' : '<div class="riskb rv" style="background:var(--tq3);border-color:var(--tq2);margin:0 0 1.2rem">' + icon('iu') + '<p>' + esc(t('saveProg')) + '</p><button type="button" class="btn" data-acc>' + esc(t('login')) + '</button></div>') : '';
   el.innerHTML = '<div class="wrap"><div class="ph rv">' + sh(t('prT'), 0, 'h1') + '<p class="lead">' + esc(t('prP')) + '</p></div>' + accBar + '<div class="pgrid">' +
+    '<section class="card frame rv lvc" id="lvc" style="--i:0;grid-column:1/-1"></section>' +
+    '<section class="card rv" id="rating" style="--i:0;grid-column:1/-1"></section>' +
     '<section class="card frame rv" style="--i:1">' + sh(t('streakT'), 100, 'h2') + '<div class="bigs"><span class="bigf" id="bigF">' + icon('fl') + '</span><div><b id="bigN"></b><span id="bigL"></span></div></div><p id="tdy" style="font-weight:500"></p><div id="rk"></div><div class="kv"><div><small>' + esc(t('best')) + '</small><b id="bestV"></b></div></div></section>' +
     '<section class="card rv" style="--i:2"><div class="calh"><button type="button" id="cp" aria-label="' + esc(t('prevM')) + '">' + icon('ia') + '</button><b id="calT"></b><button type="button" id="cn" aria-label="' + esc(t('nextM')) + '"><svg aria-hidden="true" style="transform:scaleX(-1)"><use href="#ia"/></svg></button></div><div class="cal" id="cal"></div><p class="note" style="margin-top:.6rem">' + esc(t('calNote')) + '</p></section>' +
     '<section class="card rv" style="--i:3">' + sh(t('weakT'), 200, 'h2') + '<div id="weak"></div></section>' +
@@ -912,7 +1160,7 @@ function pageProgress(el) {
   const stats = () => { $('#stats', el).innerHTML = ORDER.filter(id => id !== 'progress').map(id => '<div><b>' + (prog.done[id] || 0) + '</b><small>' + esc(tx(MODES[id].t)) + '</small></div>').join(''); };
   $('#cp', el).onclick = () => { if (--calMo < 0) { calMo = 11; calY--; } cal(); };
   $('#cn', el).onclick = () => { if (++calMo > 11) { calMo = 0; calY++; } cal(); };
-  streak(); weak(); sched(); mist(); stats();
+  streak(); weak(); sched(); mist(); stats(); initScore(el);
 }
 
 /* ===================== GLOBAL WIRING ===================== */
@@ -921,6 +1169,8 @@ document.addEventListener('click', e => {
   const l = e.target.closest('.langs button'); if (l) { L = l.dataset.l; Store.set('lang', L); applyI18n(); renderHeader(); renderFooter(); renderStreakChip(); setAIStatus(); navigate(true); return; }
   if (e.target.closest('[data-close]')) { closeModal(); return; }
   if (e.target.closest('[data-acc]')) { accountModal(); return; }
+  const sc = e.target.closest('[data-setcnt]'); if (sc) { const [k, n] = sc.dataset.setcnt.split(':'); cntSet(k, +n); return; }   // Ai-Dos link: open the mode with the suggested number of questions
+  const vp = e.target.closest('.vplay'); if (vp) { const f = document.createElement('iframe'); f.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(vp.dataset.yt) + '?autoplay=1&rel=0'; f.allow = 'autoplay; encrypted-media; picture-in-picture'; f.allowFullscreen = true; f.title = t('vidH'); vp.replaceWith(f); return; }
   if (e.target === $('#ov')) closeModal();
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#ov').hidden) closeModal(); });
@@ -932,5 +1182,5 @@ window.addEventListener('hashchange', () => navigate());
 applyI18n(); renderHeader(); renderFooter(); renderStreakChip();
 navigate();
 initAI();
-Auth.init().then(() => { renderHeader(); if (route && route.name === 'progress') navigate(true); });
+Auth.init().then(async () => { renderHeader(); await refreshScore(); if (route && route.name === 'progress') navigate(true); });
 })();

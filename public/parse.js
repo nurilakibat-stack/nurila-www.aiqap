@@ -10,6 +10,10 @@ window.AIQAPParse = (function () {
   const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
 
   function label(loc, L) {
+    const f = loc.f ? '«' + loc.f + '» · ' : '', x = place(loc, L);   // several files: say which file the piece is from
+    return f + x;
+  }
+  function place(loc, L) {
     const n = loc.n, p = loc.p;
     if (loc.t === 'slide') return L === 'kk' ? n + '-слайд, ' + p + '-абзац' : L === 'ru' ? 'слайд ' + n + ', абзац ' + p : 'slide ' + n + ', para ' + p;
     if (loc.t === 'page') return L === 'kk' ? n + '-бет, ' + p + '-абзац' : L === 'ru' ? 'стр. ' + n + ', абзац ' + p : 'page ' + n + ', para ' + p;
@@ -92,7 +96,38 @@ window.AIQAPParse = (function () {
   }
 
   let pdfLib = null;
-  async function pdf(buf) {
+  const OCR_PAGES = 12;
+  /* a photo or a scan → a JPEG data URL that is small enough to send (longest side ≤ 1800 px) */
+  async function shrink(src, w, h, q) {
+    const k = Math.min(1, 1800 / Math.max(w, h)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(src, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', q || 0.82);
+  }
+  async function imageURL(file) {
+    let bmp; try { bmp = await createImageBitmap(file); } catch (e) { throw fail('format'); }
+    const url = await shrink(bmp, bmp.width, bmp.height); if (bmp.close) bmp.close();
+    return url;
+  }
+  async function image(f, opts) {
+    if (!opts || !opts.ocr) throw fail('ocr_off');
+    const text = String(await opts.ocr(await imageURL(f)) || '');
+    if (text.replace(/\s/g, '').length < 3) throw fail('ocr_fail');
+    return Object.assign(fromText(text), { ocr: true });
+  }
+  async function ocrPages(doc, opts) {
+    const total = Math.min(doc.numPages, OCR_PAGES), chunks = [];
+    for (let n = 1; n <= total; n++) {
+      if (opts.progress) opts.progress({ i: n, n: total });
+      const page = await doc.getPage(n), v1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: Math.min(3, 1700 / Math.max(v1.width, v1.height)) });
+      const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      const text = String(await opts.ocr(c.toDataURL('image/jpeg', 0.82)) || '');
+      let p = 0; text.split(/\n\s*\n/).map(clean).filter(Boolean).forEach(para => chunks.push({ loc: { t: 'page', n, p: ++p }, text: para }));
+    }
+    return chunks;
+  }
+  async function pdf(buf, opts) {
     if (!pdfLib) {
       const emb = document.getElementById('pdfjs-main'), embW = document.getElementById('pdfjs-worker');
       if (emb && embW) { // single-file build: PDF.js is embedded in the page as base64
@@ -106,7 +141,7 @@ window.AIQAPParse = (function () {
       }
     }
     let doc;
-    try { doc = await pdfLib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise; } catch (e) { throw fail('format'); }
+    try { doc = await pdfLib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise; } catch (e) { throw fail(e && e.name === 'PasswordException' ? 'pwd' : 'format'); }
     const chunks = [];
     for (let n = 1; n <= doc.numPages && chunks.length < MAX_CHUNKS; n++) {
       const page = await doc.getPage(n);
@@ -131,18 +166,26 @@ window.AIQAPParse = (function () {
       });
       push();
     }
+    if (!chunks.length) {   // no text layer: it is a scan
+      if (!opts || !opts.ocr) throw Object.assign(fail('empty'), { scan: true });
+      const got = await ocrPages(doc, opts);
+      if (!got.length) throw fail('ocr_fail');
+      return Object.assign(finish(got, 'pdf'), { ocr: true });
+    }
     return finish(chunks, 'pdf');
   }
 
-  async function file(f) {
+  /* opts (all optional): ocr(dataURL) → Promise<text> reads photos and scanned PDFs; progress({i, n}) reports the page being read */
+  async function file(f, opts) {
     if (f.size > MAX) throw fail('big');
     const ext = (f.name.split('.').pop() || '').toLowerCase();
     if (ext === 'txt' || ext === 'md' || (f.type || '').startsWith('text/')) return fromText(await f.text());
+    if (['png', 'jpg', 'jpeg', 'webp'].includes(ext) || /^image\/(png|jpe?g|webp)$/.test(f.type || '')) return image(f, opts);
     const buf = await f.arrayBuffer();
     if (ext === 'docx') return docx(buf);
     if (ext === 'pptx') return pptx(buf);
-    if (ext === 'pdf') return pdf(buf);
+    if (ext === 'pdf') return pdf(buf, opts);
     throw fail('format');
   }
-  return { file, text: fromText, label };
+  return { file, text: fromText, label, OCR_PAGES };
 })();
