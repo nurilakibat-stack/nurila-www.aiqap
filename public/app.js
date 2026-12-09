@@ -492,7 +492,7 @@ function pageMaterial(el) {
       const isAct = mat.kind === 'own' && mat.sig === m.sig;
       const preview = m.chunks && m.chunks[0] ? cut(m.chunks[0].text, 90) : '';
       return '<div class="card topic frame" style="position:relative;cursor:pointer;text-align:left;' + (isAct ? 'border-color:var(--tq);background:var(--tq3);' : '') + '" data-mymat="' + esc(m.id) + '" role="button" tabindex="0" aria-pressed="' + isAct + '">' +
-        '<button type="button" data-delmat="' + esc(m.id) + '" aria-label="' + esc(t('myMatDel')) + '" title="' + esc(t('myMatDel')) + '" style="position:absolute;top:.6rem;right:.6rem;width:1.75rem;height:1.75rem;border-radius:50%;border:1px solid var(--ln);background:var(--bg,#fff);color:var(--cod,#B8513C);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;z-index:2">' + icon('ix') + '</button>' +
+        '<button type="button" data-delmat="' + esc(m.id) + '" aria-label="' + esc(t('myMatDel')) + '" title="' + esc(t('myMatDel')) + '" style="position:absolute;top:.55rem;right:.55rem;width:22px;height:22px;padding:0;border-radius:50%;border:1px solid var(--ln);background:var(--bg,#fff);color:var(--cod,#B8513C);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;z-index:2"><svg style="width:12px;height:12px;display:block" aria-hidden="true"><use href="#ix"/></svg></button>' +
         '<span class="ic">' + icon('id') + '</span>' +
         '<h3 style="padding-right:1.6rem">' + esc(m.name) + '</h3>' +
         '<p>' + esc(t('chunkN', { n: (m.chunks || []).length })) + (preview ? ' · ' + esc(preview) : '') + '</p>' +
