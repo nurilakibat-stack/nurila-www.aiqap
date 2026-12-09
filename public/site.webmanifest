@@ -1,0 +1,13 @@
+{
+  "name": "AIQAP — AI Quality Assistant Platform",
+  "short_name": "AIQAP",
+  "description": "Саналы білім. Терең пайым.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#FFF8EE",
+  "theme_color": "#0B4F4C",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
