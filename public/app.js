@@ -221,7 +221,7 @@ const refChips = refs => resolveRefs(refs).map(x => x.url ? '<a class="rc" href=
 const AI = { mode: 'check', search: false, sample: null };
 let DICT = null;
 const aiOn = () => AI.mode === 'server' || AI.mode === 'claude';
-function setAIStatus() { $$('.aist').forEach(e => { e.dataset.s = AI.mode; e.hidden = !aiOn(); e.textContent = aiOn() ? t(AI.mode === 'server' ? 'aiServer' : 'aiClaude') : ''; }); }
+function setAIStatus() { $$('.aist').forEach(e => { e.dataset.s = AI.mode; e.hidden = !aiOn(); e.textContent = aiOn() ? t(AI.mode === 'server' ? 'aiServer' : 'aiClaude') : ''; }); if (window.__aid) window.__aid.labels(); }
 async function initAI() {
   if (location.protocol !== 'file:') try {
     const c = new AbortController(), tm = setTimeout(() => c.abort(), 4000);
@@ -624,7 +624,8 @@ function msgEl(m, kind, fb) {
   b.append(p);
   if (m.who === 'ai') {
     const f = document.createElement('div'); f.className = 'meta';
-    const tags = [m.demo ? ['d', t('demoBadge')] : m.verified ? ['v', '✓ ' + t('verified')] : ['u', t('unverified')]]; if (m.notIn) tags.push(['n', t('notIn')]);
+    const quiet = m.plain || m.scope === 'site' || m.scope === 'other';     // support answers about the site carry no "verified" tag
+    const tags = quiet ? [] : [m.demo ? ['d', t('demoBadge')] : m.verified ? ['v', '✓ ' + t('verified')] : ['u', t('unverified')]]; if (m.notIn) tags.push(['n', t('notIn')]);
     tags.forEach(([c, s]) => { const e = document.createElement('span'); e.className = 'tag ' + c; e.textContent = s; f.append(e); });
     if (m.flagged && m.flagged.length) { const d = document.createElement('details'), s = document.createElement('summary'); s.textContent = '⚠ ' + t('flagged') + ' (' + m.flagged.length + ')'; d.append(s); const u = document.createElement('ul'); u.className = 'fl'; m.flagged.forEach(x => { const li = document.createElement('li'); li.textContent = x; u.append(li); }); d.append(u); f.append(d); }
     const r = refsEl(m.refs); if (r) f.append(r); b.append(f);
@@ -1095,8 +1096,17 @@ async function drawRating(el) {
   const head = '<h2>' + esc(t('rankH')) + '</h2>';
   if (!Auth.server) { box.innerHTML = head + '<p class="note">' + esc(t('lvlOffline')) + '</p>'; return; }
   box.innerHTML = head + '<p class="note"><span class="spin"></span></p>';
-  let j; try { const r = await fetch('api/leaderboard?scope=' + ratingScope, { cache: 'no-store' }); if (!r.ok) throw 0; j = await r.json(); } catch (e) { box.innerHTML = head + '<p class="note">' + esc(t('aiErr')) + '</p>'; return; }
-  if (!box.isConnected) return;
+  // two tries (a server that is just waking up or being updated answers on the second one); then say honestly what went wrong
+  let j = null, why = '';
+  for (let k = 0; k < 2 && !j; k++) {
+    try { const r = await fetch('api/leaderboard?scope=' + ratingScope, { cache: 'no-store' }); if (!r.ok) { why = String(r.status); throw 0; } j = await r.json(); }
+    catch (e) { if (!why) why = 'net'; if (k === 0) await wait(2500); }
+    if (!box.isConnected) return;
+  }
+  if (!j) {
+    box.innerHTML = head + '<p class="note">' + esc(t('rankErr')) + ' <small>(' + esc(why) + ')</small></p>' + (why === '404' ? '<p class="note">' + esc(t('rankErr404')) + '</p>' : '') + '<div class="sact"><button type="button" class="btn2" data-retry>' + esc(t('rankRetry')) + '</button></div>';
+    $('[data-retry]', box).onclick = () => drawRating(el); return;
+  }
   const row = e => '<li class="lbr' + (e.me ? ' me' : '') + (e.bot ? ' bot' : '') + '"><span class="rk">' + e.rank + '</span>' + avHTML({ name: e.anon ? '?' : e.name, av: e.av }, e.lvl, 'sm') +
     '<span class="nm"><b>' + esc(e.anon ? t('anon') : e.name) + '</b>' + (e.me ? ' <span class="tag v">' + esc(t('rankYou')) + '</span>' : '') + (e.bot ? ' <span class="tag d">' + esc(t('botTag')) + '</span>' : '') + '<small>' + esc(lvName(e.lvl)) + '</small></span><b class="xp">' + e.xp + '</b></li>';
   let rows = ''; j.entries.forEach((e, i) => { if (i > 0 && e.rank !== j.entries[i - 1].rank + 1) rows += '<li class="gap" aria-hidden="true">⋯</li>'; rows += row(e); });
@@ -1163,10 +1173,151 @@ function pageProgress(el) {
   streak(); weak(); sched(); mist(); stats(); initScore(el);
 }
 
+
+/* ===================== AI-DOS: the chat assistant on the right side of every page ===================== */
+const GOHREF = { material: '#/material', modes: '#/modes', progress: '#/progress', rating: '#/progress/rating', quiz: '#/mode/quiz', diag: '#/mode/diag', flash: '#/mode/flash', socratic: '#/mode/socratic', case: '#/mode/case', feynman: '#/mode/feynman', peer: '#/mode/peer' };
+const goLabel = k => k === 'material' ? t('navMaterial') : k === 'modes' ? t('navModes') : k === 'progress' ? t('navProgress') : k === 'rating' ? t('rankH') : tx((MODES[k] || {}).t);
+const Aid = { open: false, busy: false, tray: true, msgs: [] };
+try { Aid.msgs = JSON.parse(sessionStorage.getItem('aqp:aid') || '[]').slice(-30); } catch (e) { /* private mode */ }
+const aidSave = () => { try { sessionStorage.setItem('aqp:aid', JSON.stringify(Aid.msgs.slice(-30))); } catch (e) {} };
+const FAQ = window.AIQAP_FAQ || [];
+/* which ready answer fits a typed question: the longest keyword match wins */
+function faqMatch(q) {
+  let best = null, bs = 0;
+  for (const f of FAQ) { let sc = 0; try { (q.match(new RegExp(f.kw, 'giu')) || []).forEach(m => { sc += m.length; }); } catch (e) {} if (sc > bs) { bs = sc; best = f; } }
+  return bs >= 3 ? { f: best, sc: bs } : null;
+}
+/* without the AI server: find the ready card of the demo topic that shares most words with the question */
+function demoCardFor(q) {
+  const tp = curTopic(); if (!tp) return null;
+  const words = (q.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []); if (!words.length) return null;
+  let best = null, bs = 0;
+  tp.cards.forEach(c => { const hay = (tx(c.f) + ' ' + tx(c.b)).toLowerCase(), sc = words.reduce((n, w) => n + (hay.includes(w.slice(0, Math.max(4, w.length - 2))) ? 1 : 0), 0); if (sc > bs) { bs = sc; best = c; } });
+  return bs >= 2 ? best : null;
+}
+/* the pieces of the learner's own material that are closest to the question (a long file is not sent whole) */
+function helpMat(q) {
+  if (mat.kind !== 'own') return matPayload();
+  const words = (String(q).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []);
+  const rows = (mat.chunks || []).map((c, i) => { const low = c.text.toLowerCase(); return { c, i, s: words.reduce((n, w) => n + (low.includes(w.slice(0, Math.max(3, w.length - 2))) ? 1 : 0), 0) }; });
+  const top = rows.slice().sort((a, b) => b.s - a.s || a.i - b.i).slice(0, 14).sort((a, b) => a.i - b.i);
+  return { kind: 'own', topic: mat.name, chunks: top.map(x => ({ id: x.c.id, label: Parse.label(x.c.loc, L), text: x.c.text.slice(0, 1800) })) };
+}
+/* questions "about this topic": ready cards for a ready topic; otherwise cards the AI already wrote for this material, or three general ones */
+function aidTopicChips() {
+  const tp = mat.kind === 'demo' ? curTopic() : null;
+  if (tp) return tp.cards.slice(0, 3).map((c, i) => ({ text: tx(c.f), card: i }));
+  if (!aiOn()) return [];
+  const g = Store.get('gen:' + matKey() + ':cards:' + L, null), fr = g && Array.isArray(g.cards) ? g.cards.map(c => c.front).filter(Boolean).slice(0, 3) : [];
+  return (fr.length ? fr : [t('aiT1'), t('aiT2'), t('aiT3')]).map(x => ({ text: x, ask: x }));
+}
+const aidEl = id => document.getElementById(id);
+function aidMsgEl(m) {
+  const w = msgEl(m, 'help', m.who === 'ai' && Auth.server);
+  if (m.who === 'ai' && m.go && m.go.length) {
+    const d = document.createElement('div'); d.className = 'aigo';
+    m.go.forEach(k => { if (!GOHREF[k]) return; const a = document.createElement('a'); a.className = 'btn2'; a.href = GOHREF[k]; a.textContent = goLabel(k); a.dataset.aigo = k; d.append(a); });
+    const bub = $('.bub', w), meta = $('.meta', bub); if (d.children.length) bub.insertBefore(d, meta || null);
+  }
+  return w;
+}
+function aidDraw() {
+  const box = aidEl('aiMsgs'); if (!box) return;
+  box.textContent = '';
+  const hello = document.createElement('div'); hello.className = 'msg ai'; hello.innerHTML = '<span class="ta">' + icon('lg-icon') + '</span><div class="bub"><b class="who">Ai-Dos</b><p></p></div>';
+  $('p', hello).textContent = t('aiHello'); box.append(hello);
+  Aid.msgs.forEach(m => box.append(aidMsgEl(m)));
+  box.scrollTop = box.scrollHeight;
+}
+function aidTrayDraw() {
+  const tray = aidEl('aiTray'); if (!tray) return;
+  const chips = aidTopicChips();
+  tray.innerHTML = '<h4>' + esc(t('aiFaqH')) + '</h4>' + FAQ.map(f => '<button type="button" class="q" data-faq="' + f.id + '">' + esc(tx(f.q)) + '</button>').join('') +
+    '<h4>' + esc(t('aiTopicH')) + (mat.kind === 'demo' || chips.length ? ' · ' + esc(cut(matName(), 36)) : '') + '</h4>' +
+    (chips.length ? chips.map((c, i) => '<button type="button" class="q" data-chip="' + i + '"></button>').join('') : '<p class="note">' + esc(t('aiTopicNone')) + '</p>');
+  $$('[data-chip]', tray).forEach(b => { b.textContent = chips[+b.dataset.chip].text; b._chip = chips[+b.dataset.chip]; });
+}
+function aidTrayShow() {
+  const tray = aidEl('aiTray'), b = aidEl('aiTrayBtn'); if (!tray) return;
+  tray.hidden = !Aid.tray; b.setAttribute('aria-expanded', String(Aid.tray)); if (Aid.tray) aidTrayDraw();
+}
+function aidLabels() {
+  const fab = aidEl('aiFab'); if (!fab) return;
+  $('.fl', fab).textContent = 'Ai-Dos'; fab.setAttribute('aria-label', t('aiOpen'));
+  aidEl('aiSub').textContent = aiOn() ? t('aiSub') : t('aiSubDemo');
+  aidEl('aiText').placeholder = t('aiPh'); aidEl('aiText').setAttribute('aria-label', t('aiPh'));
+  aidEl('aiSend').setAttribute('aria-label', t('aiSend')); aidEl('aiTrayBtn').setAttribute('aria-label', t('aiTray')); aidEl('aiTrayBtn').title = t('aiTray');
+  aidEl('aiNew').setAttribute('aria-label', t('aiNew')); aidEl('aiNew').title = t('aiNew'); aidEl('aiX').setAttribute('aria-label', t('aiClose'));
+  aidEl('aiPanel').setAttribute('aria-label', 'Ai-Dos · ' + t('aiSub'));
+  aidDraw(); aidTrayShow();
+}
+function aidToggle(on) {
+  Aid.open = on; const pan = aidEl('aiPanel'), fab = aidEl('aiFab');
+  pan.hidden = !on; fab.classList.toggle('hide', on); fab.setAttribute('aria-expanded', String(on)); fab.classList.remove('nudge');
+  if (on) { aidTrayShow(); const b = aidEl('aiMsgs'); b.scrollTop = b.scrollHeight; if (matchMedia('(hover:hover)').matches) aidEl('aiText').focus(); } else fab.focus({ preventScroll: true });
+}
+function aidAdd(m) {
+  Aid.msgs.push(m); aidSave(); const box = aidEl('aiMsgs'); box.append(aidMsgEl(m)); box.scrollTop = box.scrollHeight;
+}
+const aidFaqReply = f => ({ who: 'ai', text: tx(f.a), plain: true, go: f.go ? [f.go] : [] });
+async function aidAsk(q, how) {
+  q = String(q || '').trim().slice(0, 500); if (!q || Aid.busy) return;
+  aidAdd({ who: 'me', text: q }); Aid.tray = false; aidTrayShow();
+  if (how && how.faq) { aidAdd(aidFaqReply(how.faq)); return; }
+  if (how && how.card != null && curTopic()) { const c = curTopic().cards[how.card]; if (c) { aidAdd({ who: 'ai', text: tx(c.b), refs: [c.r], verified: true, scope: 'topic', go: ['socratic'] }); return; } }
+  if (!aiOn()) {
+    const fm = faqMatch(q), c = demoCardFor(q), f = fm && !(c && fm.sc < 8) ? fm.f : null;     // a question that fits the ready topic's card better than a weak site keyword goes to the card
+    aidAdd(f ? aidFaqReply(f) : c ? { who: 'ai', text: tx(c.b), refs: [c.r], verified: true, scope: 'topic', go: ['socratic'] } : { who: 'ai', text: t('aiNoAns'), plain: true });
+    if (!f && !c) { Aid.tray = true; aidTrayShow(); }
+    return;
+  }
+  Aid.busy = true; aidEl('aiSend').disabled = true;
+  const box = aidEl('aiMsgs'), typ = document.createElement('div'); typ.className = 'msg ai';
+  typ.innerHTML = '<span class="ta">' + icon('lg-icon') + '</span><div class="bub"><p class="typing" role="status" aria-label="' + esc(t('aiThink')) + '"><i></i><i></i><i></i></p></div>'; box.append(typ); box.scrollTop = box.scrollHeight;
+  try {
+    const r = await aiRun('help', { lang: L, text: q, page: route ? route.name : 'home', msgs: Aid.msgs.slice(-7, -1).map(m => ({ who: m.who, text: m.text })), material: helpMat(q) }, null);
+    typ.remove(); aidAdd({ who: 'ai', text: r.text, refs: r.refs, flagged: r.flagged, notIn: r.notIn, verified: r.verified, scope: r.scope, go: r.go });
+  } catch (e) {
+    typ.remove(); const fm = faqMatch(q), f = fm && fm.f;
+    if (e && (e.code === 'rate_limited' || e.code === 'not_granted')) aiFail(e);
+    aidAdd(f ? aidFaqReply(f) : { who: 'ai', text: t('aiChatErr'), plain: true });
+  }
+  Aid.busy = false; aidEl('aiSend').disabled = false;
+}
+function initAidos() {
+  const fab = document.createElement('button'); fab.id = 'aiFab'; fab.type = 'button'; fab.className = 'aifab nudge'; fab.setAttribute('aria-haspopup', 'dialog'); fab.setAttribute('aria-expanded', 'false');
+  fab.innerHTML = '<span class="fi">' + icon('lg-icon') + '</span><span class="fl"></span>';
+  const pan = document.createElement('aside'); pan.id = 'aiPanel'; pan.className = 'aip'; pan.hidden = true; pan.setAttribute('role', 'dialog');
+  pan.innerHTML = '<header class="aip-h"><span class="ta">' + icon('lg-icon') + '</span><div><b>Ai-Dos</b><small id="aiSub"></small></div><span class="sp"></span>' +
+    '<button type="button" id="aiNew"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
+    '<button type="button" id="aiX"><svg aria-hidden="true" style="width:1rem;height:1rem"><use href="#ix"/></svg></button></header>' +
+    '<div class="aim" id="aiMsgs" aria-live="polite"></div><div class="aitray" id="aiTray"></div>' +
+    '<form class="aiin" id="aiForm"><button type="button" class="aitb" id="aiTrayBtn" aria-controls="aiTray">?</button><textarea id="aiText" rows="1" maxlength="500" autocomplete="off"></textarea>' +
+    '<button type="submit" class="aisend" id="aiSend"><svg aria-hidden="true" viewBox="0 0 24 24" style="width:1.2rem;height:1.2rem"><path d="M4 12l16-8-6 17-3-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg></button></form>';
+  document.body.append(fab, pan);
+  fab.onclick = () => aidToggle(true); aidEl('aiX').onclick = () => aidToggle(false);
+  aidEl('aiNew').onclick = () => { Aid.msgs = []; aidSave(); Aid.tray = true; aidDraw(); aidTrayShow(); };
+  aidEl('aiTrayBtn').onclick = () => { Aid.tray = !Aid.tray; aidTrayShow(); };
+  const ta = aidEl('aiText');
+  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 104) + 'px'; });
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); aidEl('aiForm').requestSubmit(); } });
+  aidEl('aiForm').addEventListener('submit', e => { e.preventDefault(); const q = ta.value; ta.value = ''; ta.style.height = 'auto'; aidAsk(q); });
+  aidEl('aiTray').addEventListener('click', e => {
+    const f = e.target.closest('[data-faq]'); if (f) { const it = FAQ.find(x => x.id === f.dataset.faq); if (it) aidAsk(tx(it.q), { faq: it }); return; }
+    const c = e.target.closest('[data-chip]'); if (c && c._chip) aidAsk(c._chip.text, c._chip.card != null ? { card: c._chip.card } : null);
+  });
+  aidEl('aiMsgs').addEventListener('click', e => { if (e.target.closest('[data-aigo]') && matchMedia('(max-width:960px)').matches) aidToggle(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && Aid.open && $('#ov').hidden) aidToggle(false); });
+  window.addEventListener('hashchange', () => { if (Aid.open && Aid.tray) aidTrayShow(); });
+  window.__aid = { labels: aidLabels };
+  aidLabels(); setTimeout(() => fab.classList.remove('nudge'), 6000);
+}
+initAidos();
+
 /* ===================== GLOBAL WIRING ===================== */
 document.addEventListener('click', e => {
   const i = e.target.closest('[data-info]'); if (i) { infoModal(i.dataset.info); return; }
-  const l = e.target.closest('.langs button'); if (l) { L = l.dataset.l; Store.set('lang', L); applyI18n(); renderHeader(); renderFooter(); renderStreakChip(); setAIStatus(); navigate(true); return; }
+  const l = e.target.closest('.langs button'); if (l) { L = l.dataset.l; Store.set('lang', L); applyI18n(); renderHeader(); renderFooter(); renderStreakChip(); setAIStatus(); if (window.__aid) window.__aid.labels(); navigate(true); return; }
   if (e.target.closest('[data-close]')) { closeModal(); return; }
   if (e.target.closest('[data-acc]')) { accountModal(); return; }
   const sc = e.target.closest('[data-setcnt]'); if (sc) { const [k, n] = sc.dataset.setcnt.split(':'); cntSet(k, +n); return; }   // Ai-Dos link: open the mode with the suggested number of questions
