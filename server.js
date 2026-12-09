@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const { promisify } = require('util');
 const scrypt = promisify(crypto.scrypt);
 const Engine = require('./public/engine.js');
+const Ranks = require('./public/ranks.js');
 
 /* ---------- configuration (.env is optional) ---------- */
 try {
@@ -29,6 +30,7 @@ const KEY = String(env.ANTHROPIC_API_KEY || '').trim().replace(/^["']|["']$/g, '
 const BASE = (env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, '');
 const MODEL = env.AIQAP_MODEL || 'claude-sonnet-5-5';
 const MODEL_FAST = env.AIQAP_MODEL_FAST || 'claude-haiku-5-5';
+const MODEL_OCR = env.AIQAP_MODEL_OCR || MODEL;   // reads photos / scanned pages: Kazakh letters need the stronger model
 const SEARCH = env.AIQAP_WEB_SEARCH !== 'off';
 const RATE = Number(env.RATE_LIMIT) || 60;          // AI requests per visitor per 10 minutes
 const DAILY = Number(env.DAILY_LIMIT) || 3000;      // AI requests per day for the whole site
@@ -43,7 +45,7 @@ const DB = { users: readJSON('users.json', { users: {}, byEmail: {} }), sessions
 const saveUsers = () => writeJSON('users.json', DB.users), saveSessions = () => writeJSON('sessions.json', DB.sessions);
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const hashPw = async (pw, salt) => (await scrypt(pw, salt, 64)).toString('hex');
-const pubUser = u => ({ id: u.id, name: u.name, email: u.email, av: u.av | 0 });
+const pubUser = u => ({ id: u.id, name: u.name, email: u.email, av: u.av | 0, hide: !!u.hide });
 const cookieOf = req => { const m = /(?:^|;\s*)aiqap_sid=([^;]+)/.exec(String(req.headers.cookie || '')); return m ? decodeURIComponent(m[1]) : ''; };
 function userOf(req) { const t = cookieOf(req); if (!t) return null; const s = DB.sessions[sha(t)]; if (!s || s.exp < Date.now()) return null; return DB.users.users[s.uid] || null; }
 function setCookie(req, res, val, maxAge) {
@@ -59,6 +61,140 @@ const sameOrigin = req => { const o = req.headers.origin; if (!o) return true; t
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 const authHits = new Map();
 function allowAuth(ip) { const now = Date.now(); let h = authHits.get(ip); if (!h || h.reset < now) { h = { n: 0, reset: now + 600000 }; authHits.set(ip, h); } return ++h.n <= 20; }
+
+
+/* ---------- score, levels and rating (same JSON-file storage as the accounts) ----------
+   A finished session sends {kind, n, c}; the server decides the points, so the page cannot invent a score.
+   Besides real users the rating lists clearly marked bots ("AI companions") so it is never empty. */
+const VERSION = '2.3.0';                                  // shown by /api/health, so a stale server.js on the host is easy to spot
+const TZ = 5 * 3600e3;                                   // Kazakhstan, UTC+5
+const dayKey = ts => new Date(ts + TZ).toISOString().slice(0, 10);
+function weekStart(ts) { const d = new Date(ts + TZ), dow = (d.getUTCDay() + 6) % 7; return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - dow) - TZ; }
+const weekKey = ts => dayKey(weekStart(ts) + 3600e3);
+const BOARD = readJSON('board.json', null) || {};
+if (!BOARD.users || typeof BOARD.users !== 'object') BOARD.users = {};      // a missing or odd file must never take the rating down
+if (!BOARD.stats || typeof BOARD.stats !== 'object') BOARD.stats = {};
+let boardT = null;
+function flushBoard() { clearTimeout(boardT); boardT = null; try { writeJSON('board.json', BOARD); } catch (e) { console.error('[board]', e.message); } }
+const saveBoard = () => { clearTimeout(boardT); boardT = setTimeout(flushBoard, 1500); };
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { flushBoard(); process.exit(0); });
+function boardUser(uid, now) {
+  const b = BOARD.users[uid] || (BOARD.users[uid] = { xp: 0, wk: '', wxp: 0, days: {}, lastDiag: {}, sess: 0 });
+  if (!b.days || typeof b.days !== 'object') b.days = {}; if (!b.lastDiag || typeof b.lastDiag !== 'object') b.lastDiag = {};
+  b.xp = +b.xp || 0; b.wxp = +b.wxp || 0; b.sess = +b.sess || 0;
+  const wk = weekKey(now); if (b.wk !== wk) { b.wk = wk; b.wxp = 0; }
+  return b;
+}
+function streakOf(b, now) { let k = dayKey(now), n = 0; if (!b.days[k]) k = dayKey(now - 864e5); while (b.days[k]) { n++; k = dayKey(Date.parse(k + 'T12:00:00Z') - 864e5); } return n; }
+
+const BOTS = ['Қобыз', 'Домбыра', 'Шаңырақ', 'Тұлпар', 'Бүркіт', 'Арқар', 'Сарыарқа', 'Жетісу', 'Ұлытау', 'Торғай', 'Айқап', 'Сырнай'];
+const h32 = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+function botStat(i, now) {
+  const a = h32('b' + i), b = h32('w' + i + weekKey(now)), c = h32('s' + i);
+  const frac = Math.min(1, Math.max(0, (now - weekStart(now)) / 6048e5));
+  const wxp = Math.round((90 + b % 900) * Math.pow(frac, 0.85));
+  return { bot: true, name: BOTS[i], av: i % 6, wxp, xp: 150 + a % 5200 + wxp, skill: 52 + c % 41 };   // skill = the bot's usual accuracy, %
+}
+const shortName = n => { const p = String(n || '').trim().split(/\s+/).filter(Boolean); return !p.length ? '' : p.length > 1 ? p[0] + ' ' + Array.from(p[1])[0].toUpperCase() + '.' : p[0]; };
+/* everybody who is on the rating: real users with points + all bots */
+function everyone(now) {
+  const list = BOTS.map((_, i) => botStat(i, now));
+  for (const uid in BOARD.users) {
+    const b = boardUser(uid, now), u = DB.users.users[uid]; if (!u || !b.xp) continue;
+    list.push({ bot: false, uid, name: u.hide ? '' : shortName(u.name), anon: !!u.hide, av: u.av | 0, wxp: b.wxp, xp: b.xp });
+  }
+  return list;
+}
+const rankIn = (list, uid, value, field) => 1 + list.filter(e => e.uid !== uid && e[field] > value).length;
+const sorted = (list, field) => list.slice().sort((x, y) => y[field] - x[field] || String(x.name).localeCompare(String(y.name), 'kk'));
+
+/* how many points are missing to pass the nearest person above me (toNext) and to reach the first place (toTop) */
+function gapOf(list, uid, mine, field) {
+  const above = list.filter(e => e.uid !== uid && e[field] > mine).map(e => e[field]).sort((x, y) => x - y);
+  return { toNext: above.length ? above[0] - mine + 1 : 0, toTop: above.length ? above[above.length - 1] - mine + 1 : 0 };
+}
+/* this week's activity of one user: finished sessions and distinct active days (Monday = day 1) */
+function weekActivity(bu, now) {
+  const wk0 = dayKey(weekStart(now) + 3600e3); let sess = 0, days = 0;
+  for (const k in bu.days) if (k >= wk0 && bu.days[k] && bu.days[k].n) { sess += bu.days[k].n; days++; }
+  return { wsess: sess, wdays: days, welapsed: Math.min(7, Math.floor((now - weekStart(now)) / 864e5) + 1) };
+}
+
+const KINDS = new Set(['quiz', 'diag', 'flash', 'feynman', 'peer', 'socratic', 'case']);
+const MIN_N = { quiz: 3, diag: 3, flash: 3, socratic: 2, case: 2, feynman: 1, peer: 1 };
+function basePoints(kind, n, c) {
+  if (kind === 'quiz') return c * 10 + (n - c) * 2;
+  if (kind === 'diag') return Math.round((c * 10 + (n - c) * 2) * 1.2);
+  if (kind === 'flash') return Math.min(n, 30) * 3;
+  if (kind === 'feynman') return 25 + Math.min(c, 8) * 5;
+  if (kind === 'peer') return 30 + (c ? 15 : 0);
+  return Math.min(n, 8) * 5;                                  // socratic, case: learner's messages
+}
+const REPEAT = [1, 0.6, 0.3, 0.1];                            // the same mode on the same material again and again earns less
+const DAY_CAP = 800;
+const intIn = (v, lo, hi) => Math.max(lo, Math.min(hi, v | 0));
+/* percentile of a result among earlier results in a histogram of 10 buckets */
+function compare(st, pct) {
+  if (!st || st.n < 5) return null;
+  const bk = Math.min(9, Math.floor(pct / 10)); let below = 0; for (let i = 0; i < bk; i++) below += st.hist[i];
+  return { n: st.n, avg: Math.round(st.sum / st.n), pctile: Math.round(100 * (below + 0.5 * st.hist[bk]) / st.n) };
+}
+function addStat(key, pct) {
+  const st = BOARD.stats[key] || (BOARD.stats[key] = { n: 0, sum: 0, hist: new Array(10).fill(0) });
+  st.n++; st.sum += pct; st.hist[Math.min(9, Math.floor(pct / 10))]++;
+}
+function finishSession(me, b) {
+  const now = Date.now(), kind = String(b.kind || ''); if (!KINDS.has(kind)) return { error: 'bad_kind' };
+  const n = intIn(b.n, 0, 40), c = intIn(b.c, 0, n), lv = intIn(b.lv, 0, 3), key = String(b.key || '').slice(0, 120) || '-';
+  if (n < MIN_N[kind]) return { error: 'too_short' };
+  const pct = n ? Math.round(100 * c / n) : 0, scored = kind === 'quiz' || kind === 'diag';
+  const out = { kind, pct, key }, sk = kind + ':' + key;
+  // comparison with everybody who did the same before (real users only; asked before this result is added)
+  const cmpTopic = scored ? compare(BOARD.stats[sk], pct) : null, cmpAll = scored ? compare(BOARD.stats[kind + ':*'], pct) : null;
+  if (cmpTopic) out.cmp = Object.assign({ scope: 'topic' }, cmpTopic); else if (cmpAll) out.cmp = Object.assign({ scope: 'all' }, cmpAll);
+  if (scored) { out.botsBeat = BOTS.map((_, i) => botStat(i, now).skill).filter(x => x < pct).length; out.botsTotal = BOTS.length; }
+  if (!me) { out.guest = true; out.pts = 0; return out; }
+  const bu = boardUser(me.id, now), dk = dayKey(now);
+  const before = everyone(now), rankBefore = rankIn(before, me.id, bu.wxp, 'wxp'), lvBefore = Ranks.levelOf(bu.xp).i;
+  const hadToday = !!bu.days[dk], streakNow = streakOf(bu, now) + (hadToday ? 0 : 1);
+  const day = bu.days[dk] || (bu.days[dk] = { xp: 0, n: 0, keys: {} }), bonus = [], seen = day.keys[sk] || 0;
+  let pts = basePoints(kind, n, c) * REPEAT[Math.min(seen, 3)];
+  if (seen) bonus.push({ id: 'repeat', x: REPEAT[Math.min(seen, 3)] });
+  if (streakNow >= 2) { const sm = 1 + Math.min(streakNow - 1, 10) * 0.05; pts *= sm; bonus.push({ id: 'streak', x: Math.round(sm * 100) / 100 }); }
+  if (kind === 'diag' && lv) {
+    const prev = bu.lastDiag[key] || 0;
+    if (!prev) { pts += 15; bonus.push({ id: 'firstDiag', pts: 15 }); } else if (lv > prev) { pts += 25; bonus.push({ id: 'levelUp', pts: 25 }); }
+    bu.lastDiag[key] = Math.max(prev, lv);
+  }
+  const raw = Math.round(pts); pts = Math.max(0, Math.min(raw, DAY_CAP - day.xp));
+  if (pts < raw) bonus.push({ id: 'dayCap', pts: DAY_CAP });
+  bu.xp += pts; bu.wxp += pts; bu.sess++; day.xp += pts; day.n++; day.keys[sk] = seen + 1;
+  const dks = Object.keys(bu.days).sort(); while (dks.length > 45) delete bu.days[dks.shift()];
+  if (scored && seen < 3) { addStat(sk, pct); addStat(kind + ':*', pct); }
+  saveBoard();
+  const after = everyone(now), lvAfter = Ranks.levelOf(bu.xp);
+  return Object.assign(out, {
+    pts, bonus, xp: bu.xp, wxp: bu.wxp, level: lvAfter.i, leveledUp: lvAfter.i > lvBefore, streak: streakOf(bu, now),
+    rankWeek: rankIn(after, me.id, bu.wxp, 'wxp'), rankWeekBefore: rankBefore, ofWeek: after.filter(e => e.wxp > 0 || e.uid === me.id).length,
+    rankAll: rankIn(after, me.id, bu.xp, 'xp'), ofAll: after.length, dayLeft: Math.max(0, DAY_CAP - day.xp)
+  }, gapOf(after, me.id, bu.wxp, 'wxp'));
+}
+function leaderboard(me, scope) {
+  const now = Date.now(), field = scope === 'all' ? 'xp' : 'wxp', all = sorted(everyone(now), field);
+  const active = all.filter(e => e[field] > 0 || (me && e.uid === me.id));
+  const row = (e, i) => ({ rank: i + 1, name: e.name, anon: !!e.anon, av: e.av, xp: e[field], total: e.xp, lvl: Ranks.levelOf(e.xp).i, bot: !!e.bot, me: !!(me && e.uid === me.id) });
+  const top = active.slice(0, 20).map(row);
+  let mine = null;
+  if (me) {
+    const bu = boardUser(me.id, now), i = active.findIndex(e => e.uid === me.id), lv = Ranks.levelOf(bu.xp);
+    const dayXp = (bu.days[dayKey(now)] || {}).xp || 0;
+    mine = Object.assign({ rank: i >= 0 ? i + 1 : active.length + 1, xp: bu[field], total: bu.xp, wxp: bu.wxp, lvl: lv.i, pct: lv.pct, left: lv.left, hide: !!me.hide, streak: streakOf(bu, now), dayXp, dayLeft: Math.max(0, DAY_CAP - dayXp), sess: bu.sess }, weekActivity(bu, now), gapOf(all, me.id, bu[field], field));
+    if (i >= 20) top.push(row(active[i], i));
+  }
+  return { scope: scope === 'all' ? 'all' : 'week', entries: top, me: mine, real: active.filter(e => !e.bot).length, of: active.length, resetsIn: weekStart(now) + 6048e5 - now };
+}
+const fbHits = new Map(), sessHits = new Map();
+function limiter(map, ip, max) { const now = Date.now(); let h = map.get(ip); if (!h || h.reset < now) { h = { n: 0, reset: now + 600000 }; map.set(ip, h); } if (map.size > 5000) for (const [k, v] of map) if (v.reset < now) map.delete(k); return ++h.n <= max; }
 
 /* ---------- limits ---------- */
 const hits = new Map();
@@ -77,8 +213,8 @@ function allow(ip, cost) {
 const ipOf = req => String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '?';
 
 /* ---------- Claude ---------- */
-async function claude({ system, prompt, tier, max, search }) {
-  const body = { model: tier === 'quick' ? MODEL_FAST : MODEL, max_tokens: max || 1800, system, messages: [{ role: 'user', content: prompt }] };
+async function claude({ system, prompt, content, tier, max, search }) {
+  const body = { model: tier === 'quick' ? MODEL_FAST : tier === 'ocr' ? MODEL_OCR : MODEL, max_tokens: max || 1800, system, messages: [{ role: 'user', content: content || prompt }] };
   if (search) body.tools = [{ type: 'web_search_20250305', name: 'web_search', max_uses: 4 }];
   const out = { text: '', results: [], citations: [] };
   let messages = body.messages;
@@ -117,7 +253,7 @@ async function claude({ system, prompt, tier, max, search }) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json' };
 const SEC = {
   'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin',
-  'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'"
+  'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://i.ytimg.com; media-src 'self' https:; frame-src https://www.youtube-nocookie.com; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'"
 };
 function send(res, code, body, type) { res.writeHead(code, Object.assign({ 'content-type': type || 'application/json; charset=utf-8', 'cache-control': 'no-store' }, SEC)); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); }
 function readBody(req, limit) {
@@ -146,7 +282,7 @@ const norm = u => String(u || '').replace(/[#?].*$/, '').replace(/\/$/, '').toLo
 const server = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0];
   try {
-    if (url === '/api/health') return send(res, 200, { ok: true, ai: !!KEY, search: !!KEY && SEARCH, model: KEY ? MODEL : null, accounts: true });
+    if (url === '/api/health') return send(res, 200, { ok: true, ai: !!KEY, search: !!KEY && SEARCH, model: KEY ? MODEL : null, accounts: true, ocr: !!KEY, board: true, v: VERSION });
 
     if (url === '/api/run' && req.method === 'POST') {
       if (!KEY) return send(res, 503, { error: 'no_key' });
@@ -170,6 +306,45 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify({ error: e.code || 'failed' }) + '\n');
       }
       return;
+    }
+
+    if (url === '/api/leaderboard' && req.method === 'GET') {
+      const q = new URL(req.url, 'http://x').searchParams, out = leaderboard(userOf(req), q.get('scope'));
+      if (q.get('me')) out.entries = [];   // the header only needs my own score, not the table
+      return send(res, 200, out);
+    }
+
+    if (url === '/api/session' && req.method === 'POST') {
+      if (!sameOrigin(req)) return send(res, 403, { error: 'origin' });
+      if (!limiter(sessHits, ipOf(req), 60)) return send(res, 429, { error: 'too_many' });
+      const out = finishSession(userOf(req), await readBody(req, 4000));
+      return send(res, out.error ? 400 : 200, out);
+    }
+
+    if (url === '/api/feedback' && req.method === 'POST') {
+      if (!sameOrigin(req)) return send(res, 403, { error: 'origin' });
+      if (!limiter(fbHits, ipOf(req), 40)) return send(res, 429, { error: 'too_many' });
+      const b = await readBody(req, 4000), me = userOf(req), f = path.join(DATA, 'feedback.jsonl');
+      const rec = { t: Date.now(), kind: String(b.kind || '').slice(0, 20), mode: String(b.mode || '').slice(0, 20), lang: String(b.lang || '').slice(0, 3), r: b.r > 0 ? 1 : b.r < 0 ? -1 : 0, note: String(b.note || '').slice(0, 300), uid: me ? me.id : null };
+      let size = 0; try { size = fs.statSync(f).size; } catch (e) {}
+      if (size < 5e6) fs.appendFile(f, JSON.stringify(rec) + '\n', () => {});   // one line per vote; read it with any text editor
+      return send(res, 200, { ok: true });
+    }
+
+    if (url === '/api/ocr' && req.method === 'POST') {
+      // a photo or a scanned page → text (Claude reads the image; the key stays on the server)
+      if (!KEY) return send(res, 503, { error: 'no_key' });
+      if (!sameOrigin(req)) return send(res, 403, { error: 'origin' });
+      const body = await readBody(req, 8000000), img = String(body.image || ''), i = img.indexOf(';base64,');
+      const type = img.slice(0, i).replace('data:', ''), data = img.slice(i + 8);
+      if (!img.startsWith('data:image/') || i < 0 || !['image/jpeg', 'image/png', 'image/webp'].includes(type) || data.length < 100 || data.length > 7000000 || /[^A-Za-z0-9+/=]/.test(data.slice(0, 2000))) return send(res, 400, { error: 'bad_image' });
+      if (!allow(ipOf(req), 3)) return send(res, 429, { error: 'rate_limited' });
+      const o = await claude({
+        system: 'You transcribe study materials from photos and scans (textbook pages, slides, lecture notes, handwriting). Output ONLY the text you can read, in the original language (Kazakh, Russian, English or German) and with its original spelling, including letters like ә ғ қ ң ө ұ ү һ і. Keep paragraph breaks as blank lines; write tables row by row. Never translate, summarise, explain or add anything. If nothing is readable, output nothing.',
+        content: [{ type: 'image', source: { type: 'base64', media_type: type, data } }, { type: 'text', text: 'Transcribe this image.' }],
+        tier: 'ocr', max: 3500
+      });
+      return send(res, 200, { text: String(o.text || '').trim().slice(0, 30000) });
     }
 
     if (url === '/api/sources' && req.method === 'POST') {
@@ -227,6 +402,7 @@ const server = http.createServer(async (req, res) => {
       if (url === '/api/auth/profile' && req.method === 'POST') {
         const b = await readBody(req, 10000), name = String(b.name || '').trim().slice(0, 40);
         if (name) me.name = name; if (b.av !== undefined) me.av = Math.max(0, Math.min(5, b.av | 0));
+        if (b.hide !== undefined) me.hide = !!b.hide;   // hide my name in the rating
         saveUsers(); return send(res, 200, { user: pubUser(me) });
       }
       if (url === '/api/auth/password' && req.method === 'POST') {
