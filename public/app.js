@@ -13,7 +13,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 /* ===== Storage, accounts and sync =====
    Everything is kept in this browser first (works for guests and offline). When the user signs in on the
    AIQAP server, the keys in SYNC_KEYS are pulled from and pushed to their account (GET/PUT /api/state). */
-const SYNC_KEYS = ['prog', 'streak', 'mat', 'lang', 'pitch', 'lastDemo'];
+const SYNC_KEYS = ['prog', 'streak', 'mat', 'savedMats', 'lang', 'pitch', 'lastDemo'];
 let onStoreSet = null;
 const mem = {};
 const Store = {
@@ -58,6 +58,7 @@ const Sync = {
       if (merge) { // keep what was done on this device before signing in
         if (local.streak && Array.isArray(local.streak.days)) { s.streak = s.streak || { days: [], best: 0 }; s.streak.days = [...new Set((s.streak.days || []).concat(local.streak.days))].sort().slice(-1000); s.streak.best = Math.max(s.streak.best || 0, local.streak.best || 0); }
         if (local.prog && Array.isArray(local.prog.mistakes) && local.prog.mistakes.length) { s.prog = s.prog || {}; const ids = new Set((s.prog.mistakes || []).map(m => m.id)); s.prog.mistakes = local.prog.mistakes.filter(m => !ids.has(m.id)).concat(s.prog.mistakes || []).slice(0, 200); }
+        if (Array.isArray(local.savedMats) && local.savedMats.length) { const sigs = new Set((s.savedMats || []).map(m => m.sig)); s.savedMats = local.savedMats.filter(m => !sigs.has(m.sig)).concat(s.savedMats || []); }
       }
       SYNC_KEYS.forEach(k => { if (k in s) Store.setLocal(k, s[k]); });
       reloadState();
@@ -69,7 +70,11 @@ const Sync = {
   async send(keep) {
     Sync.t = null; if (!Auth.server || !Auth.user) return;
     const state = Sync.snapshot(); let body = JSON.stringify({ state });
-    if (body.length > 2000000 && state.mat && state.mat.chunks) { state.mat = { kind: 'demo', id: Store.get('lastDemo', 'prompt') || 'prompt' }; body = JSON.stringify({ state }); }
+    if (body.length > 2000000) {
+      if (state.savedMats) delete state.savedMats;
+      if (state.mat && state.mat.chunks) state.mat = { kind: 'demo', id: Store.get('lastDemo', 'prompt') || 'prompt' };
+      body = JSON.stringify({ state });
+    }
     try { await fetch('api/state', { method: 'PUT', headers: { 'content-type': 'application/json' }, body, keepalive: !!keep && body.length < 60000 }); } catch (e) {}
   }
 };
@@ -78,7 +83,12 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 /* ===== Language ===== */
 let L = Store.get('lang', 'kk'); if (!I18N[L]) L = 'kk';
-const t = (k, v) => { let s = (I18N[L] && I18N[L][k]) ?? I18N.kk[k] ?? k; if (v) for (const x in v) s = s.split('{' + x + '}').join(v[x]); return s; };
+const EXTRA_I18N = {
+  kk: { myMatsH: 'Сақталған өз материалдарым', myMatsEmpty: 'Әзірге сақталған материал жоқ. Төменде файл жүктеңіз немесе мәтін қойыңыз — ол осында мәңгі сақталады.', myMatDel: 'Материалды өшіру', myMatDeleted: 'Материал өшірілді' },
+  ru: { myMatsH: 'Мои сохранённые материалы', myMatsEmpty: 'Пока нет сохранённых материалов. Загрузите файл или вставьте текст ниже — он останется здесь навсегда.', myMatDel: 'Удалить материал', myMatDeleted: 'Материал удалён' },
+  en: { myMatsH: 'My saved materials', myMatsEmpty: 'No saved materials yet. Upload a file or paste text below — it will stay here permanently.', myMatDel: 'Delete material', myMatDeleted: 'Material deleted' }
+};
+const t = (k, v) => { let s = (I18N[L] && I18N[L][k]) ?? (EXTRA_I18N[L] && EXTRA_I18N[L][k]) ?? I18N.kk[k] ?? EXTRA_I18N.kk[k] ?? k; if (v) for (const x in v) s = s.split('{' + x + '}').join(v[x]); return s; };
 const tx = o => o == null ? '' : typeof o === 'string' ? o : (o[L] ?? o.kk ?? '');
 const plRu = (n, a) => { const a10 = n % 10, a100 = n % 100; return a[a10 === 1 && a100 !== 11 ? 0 : a10 >= 2 && a10 <= 4 && (a100 < 10 || a100 >= 20) ? 1 : 2]; };
 const dw = n => L === 'kk' ? n + ' күн' : L === 'ru' ? n + ' ' + plRu(n, ['день', 'дня', 'дней']) : n + (n === 1 ? ' day' : ' days');
@@ -113,9 +123,46 @@ const divider = () => '<div class="divider" aria-hidden="true"><span class="ln">
 const sh = (title, d, tag) => '<div class="sh">' + qm(d) + '<' + (tag || 'h2') + '>' + esc(title) + '</' + (tag || 'h2') + '></div>';
 const ICON_PATHS = ['M166 15A146 146 0 0 0 167 307', 'M110 30C90 40 80 54 88 64C96 74 109 68 111 80C113 92 99 98 105 106C111 114 125 112 131 102M134 36V62M144 40V62M154 44V62', 'M14 132C30 127 43 136 49 150C55 164 69 172 82 166C93 161 98 172 93 183C88 193 76 197 66 193', 'M52 262C58 240 75 222 96 216C114 211 124 223 137 222C147 222 151 232 145 240M125 254H170M131 266H170M125 278H160M137 290H165', 'M215 50V125H145M280 121V151H120M120 179H286M125 205H220V248H250'];
 
-/* ===== Material ===== */
+/* ===== Material & Permanent Library ===== */
+let savedMats = Store.get('savedMats', []);
+if (!Array.isArray(savedMats)) savedMats = [];
 let mat = Store.get('mat', null); if (!mat || !mat.kind) mat = { kind: 'demo', id: 'prompt' };
+if (mat.kind === 'own' && Array.isArray(mat.chunks) && !savedMats.some(x => x.sig === mat.sig)) {
+  savedMats.unshift({ id: uid(), name: mat.name, sig: mat.sig, chunks: mat.chunks, createdAt: Date.now() });
+  Store.setLocal('savedMats', savedMats);
+}
 const saveMat = () => Store.set('mat', mat);
+const saveMyMats = () => Store.set('savedMats', savedMats);
+function addOrSelectOwnMat(item) {
+  const existingIdx = savedMats.findIndex(x => x.sig === item.sig);
+  const entry = {
+    id: existingIdx >= 0 ? savedMats[existingIdx].id : uid(),
+    name: item.name,
+    sig: item.sig,
+    chunks: item.chunks,
+    createdAt: Date.now()
+  };
+  if (existingIdx >= 0) savedMats.splice(existingIdx, 1);
+  savedMats.unshift(entry);
+  saveMyMats();
+  mat = { kind: 'own', name: entry.name, sig: entry.sig, chunks: entry.chunks };
+  saveMat();
+}
+function removeOwnMat(id) {
+  const target = savedMats.find(x => x.id === id);
+  if (!target) return;
+  savedMats = savedMats.filter(x => x.id !== id);
+  saveMyMats();
+  if (mat.kind === 'own' && mat.sig === target.sig) {
+    if (savedMats.length > 0) {
+      const next = savedMats[0];
+      mat = { kind: 'own', name: next.name, sig: next.sig, chunks: next.chunks };
+    } else {
+      mat = { kind: 'demo', id: Store.get('lastDemo', 'prompt') || 'prompt' };
+    }
+    saveMat();
+  }
+}
 const topicById = id => TOPICS.find(x => x.id === id);
 const curTopic = () => mat.kind === 'demo' ? (topicById(mat.id) || TOPICS[0]) : null;
 const demoTopic = () => curTopic() || topicById(Store.get('lastDemo', 'prompt')) || TOPICS[0];
@@ -243,6 +290,7 @@ let prog = loadProg();
 function reloadState() {
   st = Store.get('streak', null); if (!st || !Array.isArray(st.days)) st = { days: [], best: 0 };
   prog = loadProg();
+  savedMats = Store.get('savedMats', []); if (!Array.isArray(savedMats)) savedMats = [];
   mat = Store.get('mat', null);
   if (!mat || !mat.kind || (mat.kind === 'own' && !Array.isArray(mat.chunks)) || (mat.kind === 'topic' && !mat.topic)) mat = { kind: 'demo', id: Store.get('lastDemo', 'prompt') || 'prompt' };
   const l = Store.get('lang', L); if (I18N[l]) L = l;
@@ -427,7 +475,9 @@ function pageMaterial(el) {
     '<div id="pT" role="tabpanel"><h3 class="rv" style="--i:2;margin-bottom:.8rem">' + esc(t('demoTopics')) + '</h3><div class="topics" id="tps"></div>' +
     '<h3 style="margin:1.6rem 0 .7rem">' + esc(t('searchT')) + '</h3><form class="row" id="fS"><label class="sr" for="tq">' + esc(t('searchT')) + '</label><input class="field" id="tq" autocomplete="off" placeholder="' + esc(t('topicPh')) + '"><button class="btn" id="fB">' + icon('is') + esc(t('find')) + '</button></form>' +
     '<p class="note" id="sNote" style="margin-top:.5rem"></p><p class="note" id="sMsg" aria-live="polite" style="color:var(--cod);font-weight:500"></p><ul class="srcs" id="srcs"></ul></div>' +
-    '<div id="pO" role="tabpanel" hidden><label class="drop" id="drop">' + icon('iup') + '<b>' + esc(t('dropT')) + '</b><span class="note">' + esc(t('dropF')) + '</span><input type="file" id="file" accept=".txt,.md,.docx,.pptx,.pdf"></label>' +
+    '<div id="pO" role="tabpanel" hidden>' +
+    '<div id="myMatsWrap" style="margin-bottom:1.6rem"><h3 style="margin-bottom:.7rem">' + esc(t('myMatsH')) + '</h3><div class="topics" id="myMats"></div><p class="note" id="myMatsEmpty" hidden>' + esc(t('myMatsEmpty')) + '</p></div>' +
+    '<label class="drop" id="drop">' + icon('iup') + '<b>' + esc(t('dropT')) + '</b><span class="note">' + esc(t('dropF')) + '</span><input type="file" id="file" accept=".txt,.md,.docx,.pptx,.pdf"></label>' +
     '<p class="note" id="pMsg" aria-live="polite" style="margin-top:.6rem"></p><div id="pv" hidden><h3 style="margin-top:1rem">' + esc(t('preview')) + ': <span id="pvN"></span></h3><ul class="chunks" id="chunks"></ul><div class="row" style="margin-top:.7rem"><button type="button" class="btn" id="useP">' + esc(t('useOwn')) + '</button></div></div>' +
     '<h3 style="margin:1.6rem 0 .6rem">' + esc(t('pasteT')) + '</h3><label class="sr" for="paste">' + esc(t('pasteT')) + '</label><textarea class="field" id="paste" placeholder="' + esc(t('pastePh')) + '"></textarea>' +
     '<div class="row" style="margin-top:.6rem"><button type="button" class="btn2" id="useT">' + esc(t('usePaste')) + '</button><button type="button" class="btn3" id="demoN">' + icon('id') + esc(t('demoNotes')) + '</button></div><p class="note" style="margin-top:.8rem">' + esc(t('ownNote')) + '</p></div>' +
@@ -436,6 +486,19 @@ function pageMaterial(el) {
     $$('[data-tab]', el).forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
     $('#pT', el).hidden = tab !== 'topic'; $('#pO', el).hidden = tab !== 'own';
     $('#tps', el).innerHTML = TOPICS.map((tp, i) => '<button type="button" class="card topic frame rv" style="--i:' + (i + 2) + '" data-tp="' + tp.id + '" aria-pressed="' + (mat.kind === 'demo' && mat.id === tp.id) + '"><span class="ic">' + icon(tp.ic) + '</span><h3>' + esc(tx(tp.t)) + '</h3><p>' + esc(tx(tp.d)) + '</p><span class="tag v sel">' + icon('ik') + esc(t('chosen')) + '</span></button>').join('');
+    const mm = $('#myMats', el), mmEmpty = $('#myMatsEmpty', el);
+    mmEmpty.hidden = savedMats.length > 0;
+    mm.innerHTML = savedMats.map(m => {
+      const isAct = mat.kind === 'own' && mat.sig === m.sig;
+      const preview = m.chunks && m.chunks[0] ? cut(m.chunks[0].text, 90) : '';
+      return '<div class="card topic frame" style="position:relative;cursor:pointer;text-align:left;' + (isAct ? 'border-color:var(--tq);background:var(--tq3);' : '') + '" data-mymat="' + esc(m.id) + '" role="button" tabindex="0" aria-pressed="' + isAct + '">' +
+        '<button type="button" data-delmat="' + esc(m.id) + '" aria-label="' + esc(t('myMatDel')) + '" title="' + esc(t('myMatDel')) + '" style="position:absolute;top:.6rem;right:.6rem;width:1.75rem;height:1.75rem;border-radius:50%;border:1px solid var(--ln);background:var(--bg,#fff);color:var(--cod,#B8513C);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;z-index:2">' + icon('ix') + '</button>' +
+        '<span class="ic">' + icon('id') + '</span>' +
+        '<h3 style="padding-right:1.6rem">' + esc(m.name) + '</h3>' +
+        '<p>' + esc(t('chunkN', { n: (m.chunks || []).length })) + (preview ? ' · ' + esc(preview) : '') + '</p>' +
+        (isAct ? '<span class="tag v sel" style="opacity:1;transform:none">' + icon('ik') + esc(t('chosen')) + '</span>' : '') +
+      '</div>';
+    }).join('');
     $('#sNote', el).textContent = AI.mode === 'server' ? (AI.search ? t('searchNote') : t('searchNoteClaude')) : AI.mode === 'claude' ? t('searchNoteClaude') : t('demoOnly');
     $('#srcs', el).innerHTML = (mat.kind !== 'own' ? srcList() : []).map(s => { const u = safeUrl(s.url); let d = ''; try { d = u ? new URL(u).hostname.replace(/^www\./, '') : ''; } catch (e) {}
       return '<li><span class="lab">' + esc(s.id) + '</span>' + (u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(s.title) + '</a>' : '<b>' + esc(s.title) + '</b>') + '<small>' + esc(d) + (s.web ? ' · ' + esc(t('webSrc')) : s.ai ? ' · ' + esc(t('aiSrc')) : '') + '</small><p>' + esc(s.text) + '</p></li>'; }).join('');
@@ -443,6 +506,14 @@ function pageMaterial(el) {
     if (el.classList.contains('in')) $$('.rv', el).forEach(x => { x.style.opacity = 1; x.style.transform = 'none'; });
   };
   el.addEventListener('click', e => {
+    const del = e.target.closest('[data-delmat]');
+    if (del) { e.stopPropagation(); removeOwnMat(del.dataset.delmat); render(); toast(t('myMatDeleted')); return; }
+    const mm = e.target.closest('[data-mymat]');
+    if (mm) {
+      const found = savedMats.find(x => x.id === mm.dataset.mymat);
+      if (found) { mat = { kind: 'own', name: found.name, sig: found.sig, chunks: found.chunks }; saveMat(); render(); toast(t('ownSet')); }
+      return;
+    }
     const tb = e.target.closest('[data-tab]'); if (tb) { tab = tb.dataset.tab; render(); return; }
     const tp = e.target.closest('[data-tp]'); if (tp) { mat = { kind: 'demo', id: tp.dataset.tp }; Store.set('lastDemo', mat.id); saveMat(); render(); toast(t('topicSet')); }
   });
@@ -482,8 +553,8 @@ function pageMaterial(el) {
   ['dragenter', 'dragover'].forEach(k => drop.addEventListener(k, e => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach(k => drop.addEventListener(k, e => { e.preventDefault(); drop.classList.remove('over'); }));
   drop.addEventListener('drop', e => readFile(e.dataTransfer.files && e.dataTransfer.files[0]));
-  $('#useP', el).addEventListener('click', () => { if (!pending) return; mat = { kind: 'own', name: pending.name, sig: pending.sig, chunks: pending.chunks }; saveMat(); render(); toast(t('ownSet')); });
-  $('#useT', el).addEventListener('click', () => { const v = $('#paste', el).value.trim(); if (v.length < 60) { toast(t('parseEmpty')); return; } try { const r = Parse.text(v); accept(t('pasteT'), r); mat = { kind: 'own', name: cut(v.split('\n')[0], 40), sig: pending.sig, chunks: r.chunks }; saveMat(); render(); toast(t('ownSet')); } catch (err) { toast(t('parseErr')); } });
+  $('#useP', el).addEventListener('click', () => { if (!pending) return; addOrSelectOwnMat({ name: pending.name, sig: pending.sig, chunks: pending.chunks }); render(); toast(t('ownSet')); });
+  $('#useT', el).addEventListener('click', () => { const v = $('#paste', el).value.trim(); if (v.length < 60) { toast(t('parseEmpty')); return; } try { const r = Parse.text(v); accept(t('pasteT'), r); addOrSelectOwnMat({ name: cut(v.split('\n')[0], 40), sig: pending.sig, chunks: r.chunks }); render(); toast(t('ownSet')); } catch (err) { toast(t('parseErr')); } });
   $('#demoN', el).addEventListener('click', () => { const tp = demoTopic(); $('#paste', el).value = t('notesT') + ': ' + tx(tp.t) + '\n\n' + tp.src.map(s => tx(s.f)).join('\n\n'); });
   render();
 }
