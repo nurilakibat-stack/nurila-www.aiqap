@@ -444,15 +444,112 @@ function emblemSVG() {
 }
 function riskBanner() { const c = calc(); return c.risk ? '<div class="riskb">' + icon('fl') + '<p>' + esc(t('risk', { n: dw(c.cur + 1) })) + '</p><a class="btn" href="#/modes">' + esc(t('riskGo')) + '</a></div>' : ''; }
 
+/* ===================== EXTERNAL REVIEW (home page, v2.5): the reviewer's scores, remarks and recommendation, shown whole and unedited ===================== */
+const REVIEW = {
+  who: 'Prof. Dr. Gul Rahman', date: '09.12.2026', scores: [4, 4, 3, 5, 4],
+  pages: ['assets/review/review-p1.jpg', 'assets/review/review-p2.jpg'], pdf: 'assets/review/AIQAP-external-review.pdf',
+  // the reviewer's own handwritten remarks (transcribed); the Kazakh / Russian versions are translations kept in i18n-extra.js
+  s: 'This is a nice tool that can be used for teaching purposes as well.',
+  w: 'When I open it through YouTube, it was asking for sign in, it must not ask to sign in.',
+  g: 'Use some tool to plot the data as well.'
+};
+function reviewSection() {
+  const sc = REVIEW.scores, avg = sc.reduce((a, b) => a + b, 0) / sc.length, avgS = avg.toFixed(1).replace('.', L === 'en' ? '.' : ',');
+  const rows = sc.map((n, i) => '<div class="rev-row rv" style="--i:' + (i + 3) + '"><h3>' + esc(t('rvC' + (i + 1))) + '</h3><span class="rev-n">' + n + '<small> / 5</small></span>' +
+    '<div class="rev-bar" role="img" aria-label="' + n + ' / 5"><i style="width:' + (n * 20) + '%;animation-delay:' + (300 + i * 110) + 'ms"></i></div><p>' + esc(t('rvO' + (i + 1))) + '</p></div>').join('');
+  const q = (cls, hk, tk, orig, i) => '<article class="rev-qc ' + cls + ' rv" style="--i:' + i + '"><h3>' + esc(t(hk)) + '</h3><blockquote><small>' + esc(t('rvOrig')) + '</small>“' + esc(orig) + '”</blockquote>' +
+    (L === 'en' ? '' : '<p class="rev-tr">' + esc(t(tk)) + '</p>') + '</article>';
+  return '<section class="band rev" aria-labelledby="revH"><div class="wrap">' +
+    '<div class="rv" style="--i:0"><p class="rev-eye">' + icon('ik') + esc(t('rvEye')) + '</p><h2 id="revH">' + esc(t('rvT')) + '</h2><p class="rev-lead">' + esc(t('rvP')) + '</p></div>' +
+    '<div class="rev-grid"><div class="rev-v rv" style="--i:1"><p class="rev-vh">' + esc(t('rvVerdictH')) + '</p>' +
+      '<div class="rev-seal"><span class="ck">' + icon('ik') + '</span><div><b>Approve as Submitted</b>' + (L === 'en' ? '' : '<small>' + esc(t('rvVerdict')) + '</small>') + '</div></div>' +
+      '<p>' + esc(t('rvVerdictD')) + '</p>' +
+      '<div class="rev-avg"><b>' + avgS + '</b><span>/ 5 · ' + esc(t('rvAvgL')) + '</span></div><p class="rev-avgn">' + esc(t('rvAvgN', { s: sc.join(' · ') })) + '</p>' +
+      '<dl class="rev-meta"><div><dt>' + esc(t('rvRevL')) + '</dt><dd>' + esc(REVIEW.who) + '</dd></div><div><dt>' + esc(t('rvDateL')) + '</dt><dd>' + esc(REVIEW.date) + '</dd></div></dl></div>' +
+    '<div class="rev-sc rv" style="--i:2"><h3 class="rev-sh">' + esc(t('rvScoreH')) + '</h3><p class="rev-scale">' + esc(t('rvScale')) + '</p>' + rows + '</div></div>' +
+    '<h3 class="rev-qh rv" style="--i:7">' + esc(t('rvQH')) + '</h3>' +
+    '<div class="rev-q">' + q('s', 'rvSH', 'rvS', REVIEW.s, 8) + q('w', 'rvWH', 'rvW', REVIEW.w, 9) + q('g', 'rvGH', 'rvG', REVIEW.g, 10) + '</div>' +
+    '<div class="rev-sum rv" style="--i:11"><span>' + esc(t('rvSumL')) + '</span><b>“Very useful tool”</b>' + (L === 'en' ? '' : '<em>' + esc(t('rvSum')) + '</em>') + '</div>' +
+    '<div class="rev-act rv" style="--i:12"><button type="button" class="btn big" data-rvopen>' + icon('id') + esc(t('rvOpenBtn')) + '</button><a class="btn3 big" href="' + REVIEW.pdf + '" download="AIQAP-external-review.pdf">' + esc(t('rvPdfBtn')) + '</a></div>' +
+    '<p class="rev-note">' + esc(t('rvNote')) + '</p></div></section>';
+}
+function reviewModal() {
+  openModal('<div class="rvbox"><h2>' + esc(t('rvModalT')) + '</h2><div class="pgs">' + REVIEW.pages.map((p, i) => '<a href="' + p + '" target="_blank" rel="noopener"><img src="' + p + '" alt="' + esc(t('rvModalT') + ' · ' + t('rvPageN', { n: i + 1 })) + '" loading="lazy"></a>').join('') + '</div>' +
+    '<div class="mact"><a class="btn" href="' + REVIEW.pdf + '" download="AIQAP-external-review.pdf">' + esc(t('rvPdfBtn')) + '</a><button type="button" class="btn3" data-close>' + esc(t('close')) + '</button></div></div>', t('rvModalT'));
+}
+
+/* ===== v2.6: Aiqap history modal, teaser, pilot chart, contest strip ===== */
+const PILOT = { n: 12, max: 15, mean: [8.42, 11.33], hi: [0, 5], lo: [2, 0] };   // AIQAP statistical analysis report (24 students, 12 + 12)
+function aiqapModal() {
+  const map = [1, 2, 3, 4, 5, 6].map(i => '<div class="aq-r"><span class="a">' + esc(t('aqA' + i)) + '</span><i aria-hidden="true">→</i><span class="b">' + esc(t('aqB' + i)) + '</span></div>').join('');
+  openModal('<div class="aqbox"><p class="mh">' + esc(t('aqEye')) + '</p><h2>' + esc(t('aqT')) + '</h2><p class="aq-lead">' + esc(t('aqLead')) + '</p>' +
+    '<h3>' + esc(t('aqH1')) + '</h3><p>' + esc(t('aqP1')) + '</p><p>' + esc(t('aqP2')) + '</p><p>' + esc(t('aqP3')) + '</p>' +
+    '<h3>' + esc(t('aqH2')) + '</h3><p>' + esc(t('aqP4')) + '</p>' +
+    '<h3>' + esc(t('aqH3')) + '</h3><div class="aq-map"><div class="aq-r hd"><b>' + esc(t('aqColA')) + '</b><i aria-hidden="true"></i><b>' + esc(t('aqColB')) + '</b></div>' + map + '</div>' +
+    '<h3>' + esc(t('aqH4')) + '</h3><p>' + esc(t('aqP5')) + '</p>' +
+    '<h3>' + esc(t('aqSrcH')) + '</h3><p class="note">' + esc(t('aqSrc')) + '</p><p class="note">' + esc(t('aqNote')) + '</p>' +
+    '<div class="mact"><button type="button" class="btn3" data-close>' + esc(t('close')) + '</button></div></div>', t('aqT'));
+}
+function aqTeaser() {
+  return '<section class="aqt" aria-label="' + esc(t('aqTeaseT')) + '"><div class="wrap"><div class="aqt-in rv"><span class="aqt-q" aria-hidden="true">?</span><div><h2>' + esc(t('aqTeaseT')) + '</h2><p>' + esc(t('aqTeaseP')) + '</p></div>' +
+    '<button type="button" class="btn big" data-aq>' + esc(t('aqTeaseBtn')) + icon('ir') + '</button></div></div></section>';
+}
+function pilotSection() {
+  const nf = x => x.toFixed(2).replace('.', L === 'en' ? '.' : ','), P = PILOT, g = [t('plG1'), t('plG2')], cls = ['a', 'b'];
+  const row = (i, val, max, label) => '<span class="pl-g">' + esc(g[i]) + '</span><span class="pl-tr" title="' + esc(g[i] + ': ' + label) + '"><i class="pl-f ' + cls[i] + '" style="--w:' + (val / max * 100).toFixed(2) + '%"></i><b style="--w:' + (val / max * 100).toFixed(2) + '%">' + label + '</b></span>';
+  const ax = (m, step) => '<span></span><span class="pl-ax" aria-hidden="true">' + [0, 1, 2, 3].map(k => '<em style="left:' + (k * 33.333) + '%">' + (k * step) + '</em>').join('') + '</span>';
+  const c1 = '<div class="pl-ch" role="img" aria-label="' + esc(t('plC1') + ': ' + g[0] + ' ' + nf(P.mean[0]) + ', ' + g[1] + ' ' + nf(P.mean[1])) + '">' + row(0, P.mean[0], P.max, nf(P.mean[0])) + row(1, P.mean[1], P.max, nf(P.mean[1])) + ax(P.max, 5) + '</div>';
+  const cat = (nameK, a, b) => '<p class="pl-cat">' + esc(t(nameK)) + '</p>' + row(0, a, P.n, '' + a) + row(1, b, P.n, '' + b);
+  const c2 = '<div class="pl-ch" role="img" aria-label="' + esc(t('plC2') + ': ' + t('plHi') + ' ' + P.hi[0] + ' / ' + P.hi[1] + '; ' + t('plLo') + ' ' + P.lo[0] + ' / ' + P.lo[1]) + '">' + cat('plHi', P.hi[0], P.hi[1]) + cat('plLo', P.lo[0], P.lo[1]) + ax(P.n, 4) + '</div>';
+  const pct = v => Math.round(v / P.max * 100);
+  const table = '<details class="pl-tb"><summary>' + esc(t('plTb')) + '</summary><table><thead><tr><th>' + esc(t('plTh')) + '</th><th>' + esc(g[0]) + '</th><th>' + esc(g[1]) + '</th></tr></thead><tbody>' +
+    '<tr><td>' + esc(t('plC1')) + '</td><td>' + nf(P.mean[0]) + '</td><td>' + nf(P.mean[1]) + '</td></tr>' +
+    '<tr><td>' + esc(t('plHi')) + '</td><td>' + P.hi[0] + '</td><td>' + P.hi[1] + '</td></tr>' +
+    '<tr><td>' + esc(t('plLo')) + '</td><td>' + P.lo[0] + '</td><td>' + P.lo[1] + '</td></tr></tbody></table></details>';
+  const diff = (P.mean[1] - P.mean[0]).toFixed(1).replace('.', L === 'en' ? '.' : ',');
+  return '<section class="band alt pl" aria-labelledby="plH"><div class="wrap"><p class="pl-eye rv">' + esc(t('plEye')) + '</p><h2 id="plH" class="rv" style="--i:1">' + esc(t('plT')) + '</h2><p class="lead rv" style="--i:2">' + esc(t('plP')) + '</p>' +
+    '<div class="pl-st rv" style="--i:3"><div><b>+' + diff + '</b><small>' + esc(t('plS1')) + '</small></div><div><b>' + pct(P.mean[0]) + ' % → ' + pct(P.mean[1]) + ' %</b><small>' + esc(t('plS2')) + '</small></div></div>' +
+    '<div class="pl-grid"><article class="pl-card rv" style="--i:4"><h3>' + esc(t('plC1')) + '</h3>' + c1 + '</article><article class="pl-card rv" style="--i:5"><h3>' + esc(t('plC2')) + '</h3>' + c2 + '</article></div>' +
+    table + '<p class="pl-lim rv" style="--i:6">' + esc(t('plLim')) + '</p><p class="note">' + esc(t('plSrc')) + '</p>' +
+    '<div class="ct rv" style="--i:7"><p class="pl-eye">' + esc(t('ctEye')) + '</p><h3>' + esc(t('ctT')) + '</h3><div class="ct-b"><div class="ct-c"><small>' + esc(t('ctNomL')) + '</small><b>' + esc(t('ctNomV')) + '</b></div><div class="ct-c"><small>' + esc(t('ctLetL')) + '</small><b>' + esc(t('ctLetV')) + '</b></div></div><p class="note">' + esc(t('ctNote')) + '</p></div>' +
+    '</div></section>';
+}
+
+/* ===== v2.7: gallery of national figures ===== */
+const FG = { cat: 'bi', id: null };
+const figData = () => window.AIQAP_FIG || null;
+function figuresSection() {
+  const D = figData(); if (!D) return '';
+  const U = D.UI[L] || D.UI.kk;
+  return '<section class="band fg" id="figures" aria-labelledby="fgH"><div class="wrap"><p class="pl-eye rv">' + esc(U.eye) + '</p><h2 id="fgH" class="rv" style="--i:1">' + esc(U.t) + '</h2><p class="lead rv" style="--i:2">' + esc(U.p) + '</p>' +
+    '<div class="fg-tabs rv" id="fgTabs" style="--i:3" role="tablist" aria-label="' + esc(U.cats) + '"></div><p class="fg-cd" id="fgCd"></p>' +
+    '<div class="fg-rail" id="fgRail" role="tablist" aria-label="' + esc(U.list) + '"></div><div id="fgDet" aria-live="polite"></div><p class="note">' + esc(U.note) + '</p></div></section>';
+}
+function figRender(root) {
+  const D = figData(); if (!D) return; root = root || document;
+  const U = D.UI[L] || D.UI.kk, cat = D.CATS.find(c => c.id === FG.cat) || D.CATS[0], ck = cat[L] || cat.kk;
+  const list = D.LIST.filter(f => f.c === cat.id); if (!list.some(f => f.id === FG.id)) FG.id = list[0].id;
+  const f = list.find(x => x.id === FG.id), fk = f[L] || f.kk, idx = list.indexOf(f);
+  const q = sel => root.querySelector(sel);
+  q('#fgTabs').innerHTML = D.CATS.map(c => '<button type="button" role="tab" data-fcat="' + c.id + '" aria-selected="' + (c.id === cat.id) + '">' + esc((c[L] || c.kk).n) + '</button>').join('');
+  q('#fgCd').textContent = ck.d;
+  q('#fgRail').innerHTML = list.map(x => '<button type="button" role="tab" data-fid="' + x.id + '" aria-selected="' + (x.id === f.id) + '">' + D.portrait(x, cat.c) + '<small>' + esc((x[L] || x.kk).n) + '</small></button>').join('');
+  const por = f.img ? '<img class="fg-img" src="' + esc(f.img) + '" alt="' + esc(fk.n) + '">' : D.portrait(f, cat.c);
+  q('#fgDet').innerHTML = '<article class="fg-card" style="--c1:' + cat.c[0] + ';--c2:' + cat.c[1] + ';--c3:' + cat.c[2] + '"><div class="fg-por">' + por + '<span class="fg-years">' + esc(fk.y) + '</span></div>' +
+    '<div class="fg-tx"><h3>' + esc(fk.n) + '</h3><p class="fg-role">' + esc(fk.r) + '</p><p class="fg-bio">' + esc(fk.b) + '</p><h4>' + esc(U.deeds) + '</h4><ol class="fg-d">' + fk.d.map((d, i) => '<li style="--i:' + i + '"><span>' + (i + 1) + '</span>' + esc(d) + '</li>').join('') + '</ol>' +
+    '<div class="fg-nav"><button type="button" data-fnav="-1" aria-label="' + esc(U.prev) + '"' + (list.length < 2 ? ' disabled' : '') + '>' + icon('ia') + '</button><span>' + (idx + 1) + ' / ' + list.length + '</span><button type="button" data-fnav="1" aria-label="' + esc(U.next) + '"' + (list.length < 2 ? ' disabled' : '') + '><svg aria-hidden="true" style="transform:scaleX(-1)"><use href="#ia"/></svg></button></div></div></article>';
+}
+
 function pageHome(el) {
   const steps = [['ib', 's1T', 's1D', '#/material'], ['ig', 's2T', 's2D', '#/modes'], ['i2', 's3T', 's3D', '#/mode/socratic']];
   el.innerHTML = '<section class="hero"><div class="wrap"><div class="rv" style="--i:0">' + riskBanner() + '<h1>' + esc(t('heroT')) + '</h1><p class="motto">' + qm(200) + '<span>' + esc(t('motto')) + '</span></p><p class="lead">' + esc(t('heroP')) + '</p>' +
-    '<div class="cta"><a class="btn big" href="#/material">' + esc(t('heroCta1')) + icon('ir') + '</a><a class="btn3 big" href="#/modes">' + esc(t('heroCta2')) + '</a></div></div>' + emblemSVG() + '</div></section><div class="orn-b"></div>' + videoSlot() +
+    '<div class="cta"><a class="btn big" href="#/material">' + esc(t('heroCta1')) + icon('ir') + '</a><a class="btn3 big" href="#/modes">' + esc(t('heroCta2')) + '</a></div></div>' + emblemSVG() + '</div></section><div class="orn-b"></div>' + aqTeaser() + videoSlot() + reviewSection() + pilotSection() + figuresSection() +
     '<section class="band"><div class="wrap">' + sh(t('howT'), 0) + '<div class="steps">' + steps.map((s, i) => '<a class="card step rv frame" style="--i:' + (i + 1) + '" href="' + s[3] + '"><span class="n">' + icon(s[0]) + '</span><h3>' + (i + 1) + '. ' + esc(t(s[1])) + '</h3><p>' + esc(t(s[2])) + '</p><span class="go">' + esc(t('start')) + icon('ir') + '</span></a>').join('') + '</div></div></section>' +
     divider() +
     '<section class="band"><div class="wrap trust"><div class="rv" style="--i:1">' + sh(t('trustT'), 150) + '<p class="lead">' + esc(t('trustP')) + '</p></div><div class="card frame rv" style="--i:2" id="trustDemo"></div></div></section>' +
     '<section class="band" style="padding-top:0"><div class="wrap"><div class="guide rv"><span class="gi">' + icon('itg') + '</span><div><h2>' + esc(t('guideT')) + '</h2><p>' + esc(t('guideP')) + '</p></div><a class="tgb" href="' + esc(window.AIQAP_TELEGRAM) + '" target="_blank" rel="noopener">' + icon('itg') + esc(t('guideBtn')) + '</a></div></div></section>' +
     '<section class="band alt"><div class="wrap">' + sh(t('modesPrev'), 0) + '<div class="chips" style="margin-top:1rem">' + ORDER.map((id, i) => '<a class="chip rv" style="--i:' + i + '" href="' + (id === 'progress' ? '#/progress' : '#/mode/' + id) + '">' + icon(MODES[id].ic) + esc(tx(MODES[id].t)) + '</a>').join('') + '</div></div></section>';
+  figRender(el);
   // a live sample of the double check
   const box = $('#trustDemo', el), tp = demoTopic(), card = tp.cards[0];
   const loop = async () => {
@@ -612,7 +709,7 @@ function pageMode(el, r) {
   setAIStatus();
   const box = $('#xb', el);
   // start after the page is attached to the stage (navigate → swap runs synchronously right after this)
-  Promise.resolve().then(() => ({ socratic: b => modeChat(b, 'socratic'), case: b => modeChat(b, 'case'), feynman: modeFeynman, diag: b => modeTest(b, 'diag'), quiz: b => modeTest(b, 'quiz'), peer: modePeer, flash: modeFlash })[id](box));
+  Promise.resolve().then(() => ({ socratic: b => modeChat(b, 'socratic'), case: b => modeChat(b, 'case'), feynman: modeFeynman, diag: b => modeTest(b, 'diag'), quiz: b => modeTest(b, 'quiz'), game: modeGame, peer: modePeer, flash: modeFlash })[id](box));
 }
 
 /* ===================== MODES ===================== */
@@ -753,6 +850,28 @@ function modeTest(box, kind) {
     completeDay(kind); showSession(box, { kind, n, c, lv: isDiag ? (answers.length ? lvl : 1) : 0 });
   }
   intro();
+}
+
+/* ----- v2.8: Kazakh games (Run, Asyk, Langi) on the quiz questions ----- */
+function modeGame(box) {
+  const G = window.AIQAP_GAMES; let pool = null;
+  const menu = () => G.menu(box, { lang: L, pick: go });
+  async function go(id) {
+    if (!pool) {
+      box.innerHTML = '<div id="ld"></div>';
+      const g = await growGen('pool', 'questions', 8, $('#ld', box), 8); if (!box.isConnected) return;
+      let p = g.demo ? demoPool(g.tp) : g.items.map(q => Object.assign({}, q));
+      if (p.length < 3) p = demoPool(g.tp);
+      pool = p.filter(q => q && Array.isArray(q.options) && q.options.length >= 2);
+    }
+    const qs = shuffle(pool).slice(0, 8);
+    G.play(box, { game: id, lang: L, qs, again: () => go(id), menu,
+      onDone: res => {
+        res.answers.forEach(a => { addSub(a.q, a.ok); if (!a.ok && a.k >= 0) addMistake(a.q, a.k, 'game'); });
+        completeDay('game'); showSession(box, { kind: 'game', n: res.n, c: res.c, key: contentKey() + '|' + id });
+      } });
+  }
+  menu();
 }
 
 /* ----- Peer Instruction ----- */
@@ -1209,7 +1328,7 @@ function pageProgress(el) {
 
 
 /* ===================== AI-DOS: the chat assistant on the right side of every page ===================== */
-const GOHREF = { material: '#/material', modes: '#/modes', progress: '#/progress', rating: '#/progress/rating', quiz: '#/mode/quiz', diag: '#/mode/diag', flash: '#/mode/flash', socratic: '#/mode/socratic', case: '#/mode/case', feynman: '#/mode/feynman', peer: '#/mode/peer' };
+const GOHREF = { material: '#/material', modes: '#/modes', progress: '#/progress', rating: '#/progress/rating', quiz: '#/mode/quiz', game: '#/mode/game', diag: '#/mode/diag', flash: '#/mode/flash', socratic: '#/mode/socratic', case: '#/mode/case', feynman: '#/mode/feynman', peer: '#/mode/peer' };
 const goLabel = k => k === 'material' ? t('navMaterial') : k === 'modes' ? t('navModes') : k === 'progress' ? t('navProgress') : k === 'rating' ? t('rankH') : tx((MODES[k] || {}).t);
 const Aid = { open: false, busy: false, tray: true, msgs: [] };
 try { Aid.msgs = JSON.parse(sessionStorage.getItem('aqp:aid') || '[]').slice(-30); } catch (e) { /* private mode */ }
@@ -1394,6 +1513,11 @@ document.addEventListener('click', e => {
   const i = e.target.closest('[data-info]'); if (i) { infoModal(i.dataset.info); return; }
   const l = e.target.closest('.langs button'); if (l) { L = l.dataset.l; Store.set('lang', L); applyI18n(); renderHeader(); renderFooter(); renderStreakChip(); setAIStatus(); if (window.__aid) window.__aid.labels(); navigate(true); return; }
   if (e.target.closest('[data-close]')) { closeModal(); return; }
+  if (e.target.closest('[data-rvopen]')) { reviewModal(); return; }
+  if (e.target.closest('[data-aq]')) { aiqapModal(); return; }
+  { const fc = e.target.closest('[data-fcat]'); if (fc) { FG.cat = fc.dataset.fcat; FG.id = null; figRender(); return; }
+    const fi = e.target.closest('[data-fid]'); if (fi) { FG.id = fi.dataset.fid; figRender(); return; }
+    const fn = e.target.closest('[data-fnav]'); if (fn && figData()) { const D = figData(), ls = D.LIST.filter(f => f.c === FG.cat), i = ls.findIndex(f => f.id === FG.id); FG.id = ls[(i + (+fn.dataset.fnav) + ls.length) % ls.length].id; figRender(); return; } }
   if (e.target.closest('[data-acc]')) { accountModal(); return; }
   const ak = e.target.closest('[data-aidask]'); if (ak && window.__aid) { window.__aid.ask(ak.dataset.aidask); return; }   // e.g. the rating page: «ask Ai-Dos how to climb»
   const sc = e.target.closest('[data-setcnt]'); if (sc) { const [k, n] = sc.dataset.setcnt.split(':'); cntSet(k, +n); return; }   // Ai-Dos link: open the mode with the suggested number of questions

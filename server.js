@@ -66,7 +66,7 @@ function allowAuth(ip) { const now = Date.now(); let h = authHits.get(ip); if (!
 /* ---------- score, levels and rating (same JSON-file storage as the accounts) ----------
    A finished session sends {kind, n, c}; the server decides the points, so the page cannot invent a score.
    Besides real users the rating lists the virtual "Ai-Dos companions" (BOTS below) so it is never empty. */
-const VERSION = '2.4.0';                                  // shown by /api/health, so a stale server.js on the host is easy to spot
+const VERSION = '2.8.0';                                  // shown by /api/health, so a stale server.js on the host is easy to spot
 const TZ = 5 * 3600e3;                                   // Kazakhstan, UTC+5
 const dayKey = ts => new Date(ts + TZ).toISOString().slice(0, 10);
 function weekStart(ts) { const d = new Date(ts + TZ), dow = (d.getUTCDay() + 6) % 7; return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - dow) - TZ; }
@@ -78,6 +78,26 @@ let boardT = null;
 function flushBoard() { clearTimeout(boardT); boardT = null; try { writeJSON('board.json', BOARD); } catch (e) { console.error('[board]', e.message); } }
 const saveBoard = () => { clearTimeout(boardT); boardT = setTimeout(flushBoard, 1500); };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { flushBoard(); process.exit(0); });
+/* ---------- history is kept for the last 30 days only ---------- */
+const KEEP_DAYS = 30;
+function pruneState(st, now) {
+  const cut = now - KEEP_DAYS * 864e5, ck = new Date(cut).toISOString().slice(0, 10);
+  if (st && st.prog && Array.isArray(st.prog.mistakes)) st.prog.mistakes = st.prog.mistakes.filter(m => m && +m.date >= cut);
+  if (st && st.streak && Array.isArray(st.streak.days)) st.streak.days = st.streak.days.filter(k => typeof k !== 'string' || k >= ck);
+  return st;
+}
+function sweepHistory() {
+  const now = Date.now(); let n = 0;
+  try {
+    for (const f of fs.readdirSync(path.join(DATA, 'state'))) {
+      if (!f.endsWith('.json')) continue; const file = path.join(DATA, 'state', f);
+      try { const st = JSON.parse(fs.readFileSync(file, 'utf8')), before = JSON.stringify(st), after = JSON.stringify(pruneState(st, now)); if (before !== after) { fs.writeFileSync(file + '.tmp', after); fs.renameSync(file + '.tmp', file); n++; } } catch (e) {}
+    }
+    for (const uid in BOARD.users) { const d = BOARD.users[uid].days || {}, ks = Object.keys(d).sort(); while (ks.length > KEEP_DAYS) delete d[ks.shift()]; }
+    saveBoard();
+  } catch (e) { console.error('[sweep]', e.message); }
+  if (n) console.log('[sweep] trimmed history of', n, 'accounts');
+}
 function boardUser(uid, now) {
   const b = BOARD.users[uid] || (BOARD.users[uid] = { xp: 0, wk: '', wxp: 0, days: {}, lastDiag: {}, sess: 0 });
   if (!b.days || typeof b.days !== 'object') b.days = {}; if (!b.lastDiag || typeof b.lastDiag !== 'object') b.lastDiag = {};
@@ -120,12 +140,13 @@ function weekActivity(bu, now) {
   return { wsess: sess, wdays: days, welapsed: Math.min(7, Math.floor((now - weekStart(now)) / 864e5) + 1) };
 }
 
-const KINDS = new Set(['quiz', 'diag', 'flash', 'feynman', 'peer', 'socratic', 'case']);
-const MIN_N = { quiz: 3, diag: 3, flash: 3, socratic: 2, case: 2, feynman: 1, peer: 1 };
+const KINDS = new Set(['quiz', 'diag', 'flash', 'feynman', 'peer', 'socratic', 'case', 'game']);
+const MIN_N = { quiz: 3, diag: 3, flash: 3, socratic: 2, case: 2, feynman: 1, peer: 1, game: 5 };
 function basePoints(kind, n, c) {
   if (kind === 'quiz') return c * 10 + (n - c) * 2;
   if (kind === 'diag') return Math.round((c * 10 + (n - c) * 2) * 1.2);
   if (kind === 'flash') return Math.min(n, 30) * 3;
+  if (kind === 'game') return Math.min(c, 20) * 8 + Math.min(n - c, 20);   // the Kazakh games: right answers count most
   if (kind === 'feynman') return 25 + Math.min(c, 8) * 5;
   if (kind === 'peer') return 30 + (c ? 15 : 0);
   return Math.min(n, 8) * 5;                                  // socratic, case: learner's messages
@@ -169,7 +190,7 @@ function finishSession(me, b) {
   const raw = Math.round(pts); pts = Math.max(0, Math.min(raw, DAY_CAP - day.xp));
   if (pts < raw) bonus.push({ id: 'dayCap', pts: DAY_CAP });
   bu.xp += pts; bu.wxp += pts; bu.sess++; day.xp += pts; day.n++; day.keys[sk] = seen + 1;
-  const dks = Object.keys(bu.days).sort(); while (dks.length > 45) delete bu.days[dks.shift()];
+  const dks = Object.keys(bu.days).sort(); while (dks.length > KEEP_DAYS) delete bu.days[dks.shift()];
   if (scored && seen < 3) { addStat(sk, pct); addStat(kind + ':*', pct); }
   saveBoard();
   const after = everyone(now), lvAfter = Ranks.levelOf(bu.xp);
@@ -250,7 +271,7 @@ async function claude({ system, prompt, content, tier, max, search }) {
 }
 
 /* ---------- HTTP helpers ---------- */
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json', '.pdf': 'application/pdf' };
 const SEC = {
   'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin',
   'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://i.ytimg.com; media-src 'self' https:; frame-src https://www.youtube-nocookie.com; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'"
@@ -424,7 +445,7 @@ const server = http.createServer(async (req, res) => {
       if (url === '/api/state' && req.method === 'PUT') {
         const b = await readBody(req, 3000000);
         if (!b.state || typeof b.state !== 'object') return send(res, 400, { error: 'state' });
-        const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(b.state)); fs.renameSync(tmp, file);
+        const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(pruneState(b.state, Date.now()))); fs.renameSync(tmp, file);
         return send(res, 200, { ok: true });
       }
       return send(res, 404, { error: 'not_found' });
@@ -439,4 +460,5 @@ const server = http.createServer(async (req, res) => {
     else res.end();
   }
 });
+sweepHistory(); setInterval(sweepHistory, 24 * 3600 * 1000).unref();
 server.listen(PORT, () => console.log('AIQAP: http://localhost:' + PORT + (KEY ? ' (AI: ' + MODEL + ')' : ' (AI key missing: only the ready topics work)')));
