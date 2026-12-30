@@ -701,9 +701,30 @@ function pageModes(el) {
   setAIStatus();
 }
 
+/* ===== v2.9: full screen for the mode pages (native Fullscreen API; an overlay where it is not available, e.g. iPhone) ===== */
+const FS_T = { on: { kk: 'Толық экран', ru: 'Полный экран', en: 'Full screen' }, off: { kk: 'Толық экраннан шығу', ru: 'Выйти из полного экрана', en: 'Exit full screen' } };
+const FS_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const FS = { el: null, native: false };
+const fsNative = () => document.fullscreenElement || document.webkitFullscreenElement;
+function fsPaint() {
+  $$('.fsb').forEach(b => { const on = !!FS.el, lab = tx(on ? FS_T.off : FS_T.on); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', lab); b.title = lab; });
+}
+function fsClean() { if (FS.el) FS.el.classList.remove('fs-on', 'fs-ps'); document.body.classList.remove('fs-lock'); FS.el = null; FS.native = false; fsPaint(); }
+async function fsEnter(el) {
+  FS.el = el; FS.native = false; el.classList.add('fs-on');
+  const rq = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (rq) { try { await rq.call(el); FS.native = true; } catch (e) {} }
+  if (!FS.native) { el.classList.add('fs-ps'); document.body.classList.add('fs-lock'); }
+  fsPaint(); window.scrollTo(0, 0);
+}
+function fsExit() { if (!FS.el) return; const n = FS.native && fsNative(); fsClean(); if (n) { try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} } }
+const fsToggle = el => { if (FS.el) fsExit(); else if (el) fsEnter(el); };
+['fullscreenchange', 'webkitfullscreenchange'].forEach(ev => document.addEventListener(ev, () => { if (FS.el && FS.native && !fsNative()) fsClean(); }));
+window.addEventListener('hashchange', fsExit);
+
 function pageMode(el, r) {
   const id = r.id, m = MODES[id];
-  el.innerHTML = '<div class="wrap"><div class="ph rv"><div class="xh"><span class="ic">' + icon(m.ic) + '</span><h1>' + esc(tx(m.t)) + '</h1><button type="button" class="ib" data-info="' + id + '" aria-label="' + esc(t('infoH')) + '"><span>i</span></button></div>' +
+  el.innerHTML = '<div class="wrap"><div class="ph rv"><div class="xh"><span class="ic">' + icon(m.ic) + '</span><h1>' + esc(tx(m.t)) + '</h1><button type="button" class="ib fsb" data-fs aria-pressed="false" aria-label="' + esc(tx(FS_T.on)) + '" title="' + esc(tx(FS_T.on)) + '"><span>' + FS_ICON + '</span></button><button type="button" class="ib" data-info="' + id + '" aria-label="' + esc(t('infoH')) + '"><span>i</span></button></div>' +
     '<div class="xmeta"><span class="tag">' + esc(matLabel()) + '</span><span class="aist"></span><a href="#/material" class="note">' + esc(t('changeMat')) + '</a></div>' +
     '</div><div class="xbody rv" style="--i:1" id="xb"></div></div>';
   setAIStatus();
@@ -1510,6 +1531,7 @@ initVideoFloat();
 
 /* ===================== GLOBAL WIRING ===================== */
 document.addEventListener('click', e => {
+  const fsb = e.target.closest('[data-fs]'); if (fsb) { fsToggle(fsb.closest('.wrap')); return; }
   const i = e.target.closest('[data-info]'); if (i) { infoModal(i.dataset.info); return; }
   const l = e.target.closest('.langs button'); if (l) { L = l.dataset.l; Store.set('lang', L); applyI18n(); renderHeader(); renderFooter(); renderStreakChip(); setAIStatus(); if (window.__aid) window.__aid.labels(); navigate(true); return; }
   if (e.target.closest('[data-close]')) { closeModal(); return; }

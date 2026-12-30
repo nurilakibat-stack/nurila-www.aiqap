@@ -139,12 +139,12 @@
       '<p class="gm-q" data-q></p><div class="gm-stage" tabindex="0"><canvas></canvas><div class="gm-ov"></div></div><div class="gm-ctl"></div><p class="gm-fb" data-fb aria-live="polite"></p>' +
       '<p class="note gm-how">' + esc(tt(game === 'run' ? 'hRun' : game === 'asyk' ? 'hAsyk' : 'hLangi')) + '</p></div>';
     G.el = box.firstChild; G.stage = G.el.querySelector('.gm-stage'); G.cv = G.stage.querySelector('canvas'); G.ov = G.stage.querySelector('.gm-ov'); G.ctl = G.el.querySelector('.gm-ctl');
-    G.ctx = G.cv.getContext('2d'); G.cw = 0; G.onFit = null;
+    G.ctx = G.cv.getContext('2d'); G.cw = ''; G.onFit = null;
     G.fit = function () {
-      var w = Math.max(280, G.stage.clientWidth);
-      if (w === G.cw && G.dpr === (W.devicePixelRatio || 1)) return;
-      var h = w < 520 ? 370 : Math.round(clamp(w * 0.56, 340, 460)), d = Math.min(2, W.devicePixelRatio || 1);
-      G.cw = w; G.dpr = W.devicePixelRatio || 1; G.w = w; G.h = h; G.stage.style.height = h + 'px';
+      var w = Math.max(280, G.stage.clientWidth), fs = !!document.querySelector('.fs-on'), key = w + (fs ? ':' + W.innerHeight : '');
+      if (key === G.cw && G.dpr === (W.devicePixelRatio || 1)) return;
+      var h = fs ? Math.round(clamp(W.innerHeight - (w < 520 ? 340 : 310), 300, 760)) : w < 520 ? 370 : Math.round(clamp(w * 0.56, 340, 460)), d = Math.min(2, W.devicePixelRatio || 1);
+      G.cw = key; G.dpr = W.devicePixelRatio || 1; G.w = w; G.h = h; G.stage.style.height = h + 'px';
       G.cv.width = Math.round(w * d); G.cv.height = Math.round(h * d); G.cv.style.width = w + 'px'; G.cv.style.height = h + 'px'; G.ctx.setTransform(d, 0, 0, d, 0, 0);
       if (G.onFit) G.onFit();
     };
