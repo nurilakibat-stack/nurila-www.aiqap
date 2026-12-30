@@ -121,32 +121,157 @@
       en: { n: 'Amangeldy Imanov', y: '1873–1919', r: 'Leader of the 1916 Torgai uprising', b: 'Leader of the 1916 national liberation uprising in the Torgai region. He united the insurgents and led the struggle on the Torgai steppe.', d: ['Leader of the 1916 uprising in the Torgai region', 'United and organised the insurgents', 'The Torgai land was the arena of his struggle', 'Died in 1919'] } }
   ];
 
-  /* ---- stylised SVG portrait (viewBox 0 0 200 240) ---- */
+  /* ---- per-figure looks: every face is built from its own parameters, so the people are told apart by face shape,
+     hair, beard, moustache, brows, age lines, headwear and clothing. These are stylised illustrations, not likenesses. ---- */
+  const LOOK = {
+    tole:      { face: [37, 46], jaw: [.7, .5],  hc: '#E9E7E1', beard: 'long',   stache: 'walrus',  brow: [4.6, .6],  age: 3, nose: 1.15, cloth: 'chapan', hat: 'borik',  cl: '#6B4A2E', skin: '#E3BE94' },
+    qazybek:   { face: [41, 47], jaw: [.88, .72], hc: '#D9D5CC', beard: 'full',   stache: 'chevron', brow: [5.2, 0],   age: 3, nose: 1.0,  cloth: 'chapan', hat: 'tymak',  cl: '#5E5A3A', skin: '#E0B98E' },
+    aiteke:    { face: [34, 49], jaw: [.48, .28], hc: '#E2DFD8', beard: 'goatee', stache: 'handle',  brow: [3.4, 1.4], age: 3, nose: 1.25, cloth: 'chapan', hat: 'borik',  cl: '#4D5F6E', skin: '#E6C39B' },
+    shokan:    { face: [34, 45], jaw: [.55, .35], hc: '#3A2A20', hs: 'part',  beard: 'none', stache: 'thin',    brow: [3, 1],     age: 0, nose: .95,  cloth: 'uniform', cl: '#2F4A3A', skin: '#EBCBA5', eyes: 'big' },
+    ybyrai:    { face: [39, 46], jaw: [.82, .58], hc: '#41362E', hs: 'crop',  beard: 'none', stache: 'chevron', brow: [3.6, 0],   age: 1, nose: 1.0,  cloth: 'frock',  cl: '#2F3744', skin: '#E4C097' },
+    abai:      { face: [37, 47], jaw: [.7, .5],  hc: '#CFCAC0', beard: 'short',  stache: 'walrus',  brow: [4, .4],    age: 2, nose: 1.1,  cloth: 'chapan', hat: 'tymak',  cl: '#5A3E2A', skin: '#E3BD92' },
+    alikhan:   { face: [34, 46], jaw: [.5, .3],  hc: '#3B3029', hs: 'slick', beard: 'goatee', stache: 'chevron', brow: [3, 0],  age: 1, nose: 1.0,  cloth: 'suit',   cl: '#2B2F3A', glasses: 'pince', skin: '#EACAA3' },
+    akhmet:    { face: [40, 46], jaw: [.9, .78], hc: '#3B3029', hs: 'crop',  beard: 'none', stache: 'handle',  brow: [4.6, 1],   age: 1, nose: 1.1,  cloth: 'suit',   cl: '#3A3A44', skin: '#E4C097' },
+    mirzhakyp: { face: [35, 47], jaw: [.6, .4],  hc: '#2B2520', hs: 'part',  beard: 'none', stache: 'thin',    brow: [3, -.6],   age: 0, nose: 1.0,  cloth: 'suit',   cl: '#34343E', skin: '#E8C79F' },
+    magzhan:   { face: [34, 44], jaw: [.55, .35], hc: '#2B2520', beard: 'none',  stache: 'none',    brow: [2.8, -1],  age: 0, nose: .9,   cloth: 'chapan', hat: 'taqiya', cl: '#8C3B2C', skin: '#EBCBA5', eyes: 'big' },
+    zhusipbek: { face: [41, 45], jaw: [.86, .66], hc: '#2B2520', hs: 'slick', beard: 'none', stache: 'chevron', brow: [4, .2],   age: 1, nose: 1.05, cloth: 'suit',   cl: '#2F3A4A', skin: '#E2BC91' },
+    kerey:     { face: [38, 46], jaw: [.7, .5],  hc: '#8E857A', beard: 'full',   stache: 'chevron', brow: [4, .6],    age: 2, nose: 1.05, cloth: 'fur',    hat: 'kalpak', cl: '#5B3A78', plume: '#C23B3B' },
+    qasym:     { face: [40, 47], jaw: [.8, .6],  hc: '#6A6055', beard: 'full',   stache: 'walrus',  brow: [5, 1.4],   age: 2, nose: 1.15, cloth: 'fur',    hat: 'kalpak', cl: '#7A2E3B', plume: '#D9B26F' },
+    tauke:     { face: [36, 48], jaw: [.62, .42], hc: '#E4E1DA', beard: 'long',  stache: 'handle',  brow: [3.6, .2],  age: 3, nose: 1.1,  cloth: 'fur',    hat: 'kalpak', cl: '#3E5C4A', plume: '#4FB3AA' },
+    abylai:    { face: [39, 46], jaw: [.8, .62], hc: '#2F2A25', beard: 'goatee', stache: 'walrus',  brow: [5.4, 2.4], age: 1, nose: 1.2,  cloth: 'fur',    hat: 'kalpak', cl: '#2F2A4F', plume: '#C23B3B' },
+    kenesary:  { face: [36, 45], jaw: [.6, .4],  hc: '#2B2520', beard: 'none',   stache: 'handle',  brow: [4.2, 1.8], age: 1, nose: 1.0,  cloth: 'fur',    hat: 'kalpak', cl: '#7A5A1E', plume: '#F2A99A' },
+    zhanibek:  { face: [37, 47], jaw: [.7, .5],  hc: '#BDB8AE', beard: 'full',   stache: 'chevron', brow: [4.6, 1.2], age: 3, nose: 1.15, cloth: 'armor',  hat: 'helmet', cl: '#475A63', plume: '#B9503A' },
+    qabanbai:  { face: [41, 46], jaw: [.9, .75], hc: '#4A413A', beard: 'full',   stache: 'walrus',  brow: [5.4, 2.2], age: 2, nose: 1.2,  cloth: 'armor',  hat: 'helmet', cl: '#4A4F5A', nasal: true, plume: '#C98B5E' },
+    bogenbai:  { face: [42, 45], jaw: [.9, .8],  hc: '#2B2520', beard: 'none',   stache: 'handle',  brow: [5, 1.6],   age: 1, nose: 1.1,  cloth: 'armor',  hat: 'helmet', cl: '#5A4A3A', plume: '#3A7A5A' },
+    syrym:     { face: [36, 46], jaw: [.62, .42], hc: '#3A332D', beard: 'short', stache: 'chevron', brow: [4.4, 1.8], age: 2, nose: 1.05, cloth: 'armor',  hat: 'helmet', cl: '#3E4F5A', nasal: true, plume: '#D9B26F' },
+    amangeldy: { face: [38, 46], jaw: [.72, .52], hc: '#2B2520', beard: 'none',  stache: 'handle',  brow: [4, 1],     age: 1, nose: 1.05, cloth: 'chapan', hat: 'taqiya', cl: '#3E5C4A', skin: '#E3BD92' }
+  };
+
+  function rgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+
+  function clothes(L, c) {
+    const [robe, acc] = c, cl = L.cl || robe;
+    const body = 'M14 240C20 190 56 174 100 174C144 174 180 190 186 240Z';
+    let b = '', top = '';
+    if (L.cloth === 'armor') {
+      b += '<path d="M58 132C50 162 62 180 80 188L100 194L120 188C138 180 150 162 142 132C130 152 70 152 58 132Z" fill="#8C979C" stroke="#5E6B71" stroke-width="2"/>';
+      for (let i = 0; i < 4; i++) b += '<path d="M' + (66 + i * 2) + ' ' + (146 + i * 10) + 'Q100 ' + (156 + i * 10) + ' ' + (134 - i * 2) + ' ' + (146 + i * 10) + '" fill="none" stroke="#5E6B71" stroke-width="1.3" opacity=".7"/>';
+      b += '<path d="' + body + '" fill="' + cl + '"/>';
+      b += '<path d="M40 214C40 196 66 188 100 188C134 188 160 196 160 214L160 240L40 240Z" fill="#AEB8BD" stroke="#5E6B71" stroke-width="2.5"/>';
+      for (let r = 0; r < 3; r++) for (let k = 0; k < 6; k++) b += '<path d="M' + (50 + k * 20 + (r % 2) * 10) + ' ' + (206 + r * 11) + 'a9 7 0 0 0 18 0" fill="none" stroke="#6C7A81" stroke-width="1.5"/>';
+      b += '<circle cx="34" cy="196" r="17" fill="#9BA7AD" stroke="' + acc + '" stroke-width="3"/><circle cx="166" cy="196" r="17" fill="#9BA7AD" stroke="' + acc + '" stroke-width="3"/>';
+      top += '<path d="M84 176L100 196L116 176" fill="none" stroke="' + acc + '" stroke-width="4" stroke-linecap="round"/>';
+    } else if (L.cloth === 'uniform') {
+      b += '<path d="' + body + '" fill="' + cl + '"/><path d="M30 206L60 184L72 191L42 216Z" fill="#D9B26F"/><path d="M170 206L140 184L128 191L158 216Z" fill="#D9B26F"/>';
+      b += '<path d="M34 204L58 188M40 210L62 194" stroke="#9C7B33" stroke-width="1.5"/><path d="M166 204L142 188M160 210L138 194" stroke="#9C7B33" stroke-width="1.5"/>';
+      b += '<path d="M100 190V240" stroke="#14231B" stroke-width="2"/><circle cx="92" cy="206" r="2.8" fill="#D9B26F"/><circle cx="92" cy="220" r="2.8" fill="#D9B26F"/><circle cx="108" cy="206" r="2.8" fill="#D9B26F"/><circle cx="108" cy="220" r="2.8" fill="#D9B26F"/>';
+      top += '<path d="M78 160V180L100 192L122 180V160Z" fill="' + cl + '" stroke="#D9B26F" stroke-width="3"/><path d="M82 166H118M82 172H118" stroke="#D9B26F" stroke-width="1.6"/>';
+    } else if (L.cloth === 'suit') {
+      b += '<path d="' + body + '" fill="' + cl + '"/><path d="M84 176L100 232L116 176Z" fill="#F4F1EA"/>';
+      b += '<path d="M60 196L84 176L100 232L66 240Z" fill="rgba(0,0,0,.18)"/><path d="M140 196L116 176L100 232L134 240Z" fill="rgba(0,0,0,.18)"/>';
+      top += '<path d="M94 180L106 180L110 190L100 232L90 190Z" fill="' + acc + '"/><path d="M92 180L100 188L108 180L106 176H94Z" fill="#fff" opacity=".9"/>';
+    } else if (L.cloth === 'frock') {
+      b += '<path d="' + body + '" fill="' + cl + '"/><path d="M80 176L100 234L120 176Z" fill="#E9E5DC"/><path d="M62 192L82 176L96 236L62 240Z" fill="rgba(0,0,0,.2)"/><path d="M138 192L118 176L104 236L138 240Z" fill="rgba(0,0,0,.2)"/>';
+      b += '<circle cx="96" cy="212" r="2.2" fill="#D9B26F"/><circle cx="96" cy="224" r="2.2" fill="#D9B26F"/>';
+      top += '<path d="M82 160V178L100 186L118 178V160Z" fill="#fff" stroke="#CFC9BC" stroke-width="1.5"/><path d="M92 180L100 192L108 180Z" fill="#14181E"/>';
+    } else if (L.cloth === 'fur') {
+      b += '<path d="' + body + '" fill="' + cl + '"/><path d="M20 214L60 200M180 214L140 200" stroke="' + acc + '" stroke-width="3" opacity=".8"/>';
+      b += '<path d="M62 212l8-8 8 8-8 8zM122 212l8-8 8 8-8 8z" fill="' + acc + '" opacity=".85"/><path d="M70 232H130" stroke="' + acc + '" stroke-width="5" stroke-linecap="round"/>';
+      top += '<path d="M60 178C68 166 82 160 100 160C118 160 132 166 140 178C136 196 122 206 100 206C78 206 64 196 60 178Z" fill="#F4EEE2" stroke="' + acc + '" stroke-width="2"/>';
+      for (let i = 0; i < 9; i++) top += '<path d="M' + (66 + i * 8.5) + ' ' + (186 + Math.abs(i - 4) * 2.4) + 'l3 7" stroke="#CDBFA2" stroke-width="2" stroke-linecap="round"/>';
+    } else {
+      b += '<path d="' + body + '" fill="' + cl + '"/><path d="M30 212l8-8 8 8-8 8zM154 212l8-8 8 8-8 8z" fill="' + acc + '" opacity=".9"/><path d="M22 236C60 222 140 222 178 236" fill="none" stroke="' + acc + '" stroke-width="4" opacity=".7"/>';
+      top += '<path d="M74 178C84 206 116 206 126 178" fill="none" stroke="' + acc + '" stroke-width="6" stroke-linecap="round"/><path d="M92 196L100 232L108 196Z" fill="' + acc + '" opacity=".85"/>';
+    }
+    return [b, top];
+  }
+
   function portrait(f, c) {
-    const [robe, acc, pale] = c, skin = '#E6C39B', hair = f.c === 'bi' ? '#CFCBC2' : '#2B2520', ink = '#2B2520';
+    const L = Object.assign({ face: [38, 46], jaw: [.7, .5], hc: '#2B2520', beard: 'none', stache: 'none', brow: [3.4, .6], age: 0, nose: 1, cloth: 'chapan', hat: f.hat, skin: '#E6C39B' }, LOOK[f.id] || {}, f.look || {});
+    const [robe, acc, pale] = c, ink = '#2B2520', skin = L.skin, w = L.face[0], h = L.face[1], j = L.jaw[0], k = L.jaw[1], hc = L.hc;
+    const cx = 100, cy = 112, sk2 = 'rgba(120,70,40,.28)';
+    const cb = clothes(L, c);
     let s = '<svg class="fg-svg" viewBox="0 0 200 240" role="img" aria-hidden="true">';
     s += '<circle class="fg-bg" cx="100" cy="116" r="96" fill="' + pale + '"/>';
     s += '<circle class="fg-ring" cx="100" cy="116" r="96" fill="none" stroke="' + acc + '" stroke-width="3" stroke-dasharray="6 7" pathLength="100"/>';
-    s += '<g class="fg-body"><path d="M18 240C24 192 60 176 100 176C140 176 176 192 182 240Z" fill="' + robe + '"/>';
-    if (f.hat === 'hair' || f.hat === 'taqiya') s += '<path d="M82 178L100 214L118 178L112 176L100 196L88 176Z" fill="#fff"/><path d="M96 196L100 232L104 196Z" fill="' + acc + '"/>';
-    else s += '<path d="M74 180C84 204 116 204 126 180" fill="none" stroke="' + acc + '" stroke-width="5" stroke-linecap="round"/>';
-    s += '<rect x="89" y="148" width="22" height="32" rx="6" fill="#D2AC82"/></g>';
-    s += '<g class="fg-head"><ellipse cx="62" cy="116" rx="6" ry="11" fill="#D9B48A"/><ellipse cx="138" cy="116" rx="6" ry="11" fill="#D9B48A"/>';
-    s += '<ellipse cx="100" cy="112" rx="38" ry="46" fill="' + skin + '"/>';
-    if (f.hat === 'hair') s += '<path d="M62 106C60 66 84 56 100 56C120 56 142 68 138 106C130 88 118 80 100 80C82 80 70 90 62 106Z" fill="' + hair + '"/>';
-    s += '<path d="M78 100Q86 95 94 100M106 100Q114 95 122 100" fill="none" stroke="' + ink + '" stroke-width="3" stroke-linecap="round"/>';
-    s += '<ellipse class="fg-eye" cx="86" cy="108" rx="3.4" ry="3.8" fill="' + ink + '"/><ellipse class="fg-eye" cx="114" cy="108" rx="3.4" ry="3.8" fill="' + ink + '"/>';
-    if (f.glasses) s += '<circle cx="86" cy="108" r="10" fill="none" stroke="' + ink + '" stroke-width="2"/><circle cx="114" cy="108" r="10" fill="none" stroke="' + ink + '" stroke-width="2"/><path d="M96 108H104" stroke="' + ink + '" stroke-width="2"/>';
-    s += '<path d="M100 112C97 122 96 126 101 127" fill="none" stroke="#B88E66" stroke-width="2.4" stroke-linecap="round"/>';
-    if (f.fh === 'beard') s += '<path d="M64 120C62 160 84 168 100 168C116 168 138 160 136 120C130 134 118 138 100 138C82 138 70 134 64 120Z" fill="' + hair + '"/><path d="M88 134Q100 142 112 134" fill="none" stroke="' + skin + '" stroke-width="3" stroke-linecap="round"/>';
-    else s += '<path d="M85 134Q100 142 115 134" fill="none" stroke="#9A6B55" stroke-width="2.6" stroke-linecap="round"/>';
-    if (f.fh === 'must') s += '<path d="M80 128C88 120 96 124 100 128C104 124 112 120 120 128C112 134 104 132 100 130C96 132 88 134 80 128Z" fill="' + hair + '"/>';
-    if (f.hat === 'borik') s += '<path d="M56 94C54 58 76 44 100 44C124 44 146 58 144 94C136 82 120 76 100 76C80 76 64 82 56 94Z" fill="#4A3426"/><path d="M58 92C72 80 128 80 142 92" fill="none" stroke="' + acc + '" stroke-width="4"/>';
-    if (f.hat === 'kalpak') s += '<path d="M60 94C58 60 74 36 100 32C126 36 142 60 140 94C130 82 118 78 100 78C82 78 70 82 60 94Z" fill="#F2EBDD" stroke="' + acc + '" stroke-width="3"/><path d="M60 92C76 82 124 82 140 92" fill="none" stroke="' + acc + '" stroke-width="6"/><circle cx="100" cy="64" r="6" fill="' + acc + '"/><g class="fg-plume"><path d="M100 34C94 14 108 8 112 0C112 14 118 22 100 34Z" fill="' + acc + '"/></g>';
-    if (f.hat === 'helmet') s += '<path d="M58 98C56 56 78 38 100 36C122 38 144 56 142 98C132 84 118 78 100 78C82 78 68 84 58 98Z" fill="#9BA7AD" stroke="#5E6B71" stroke-width="3"/><path d="M100 36V14" stroke="#5E6B71" stroke-width="5" stroke-linecap="round"/><path d="M58 98C54 120 56 140 66 150M142 98C146 120 144 140 134 150" fill="none" stroke="#7B878D" stroke-width="5" stroke-dasharray="3 4"/>';
-    if (f.hat === 'taqiya') s += '<path d="M64 88C64 62 80 52 100 52C120 52 136 62 136 88C124 78 112 76 100 76C88 76 76 78 64 88Z" fill="' + acc + '"/><path d="M66 86C80 78 120 78 134 86" fill="none" stroke="' + robe + '" stroke-width="3"/>';
+    s += '<g class="fg-body">' + cb[0] + '<rect x="89" y="146" width="22" height="34" rx="7" fill="#D2AC82"/><path d="M89 168Q100 176 111 168V180H89Z" fill="rgba(90,50,30,.18)"/>' + cb[1] + '</g>';
+    s += '<g class="fg-head">';
+    s += '<ellipse cx="' + (cx - w - 2) + '" cy="116" rx="6" ry="11" fill="#D9B48A"/><ellipse cx="' + (cx + w + 2) + '" cy="116" rx="6" ry="11" fill="#D9B48A"/>';
+    s += '<path d="M' + (cx - w) + ' ' + cy + 'C' + (cx - w) + ' ' + (cy - h * .78) + ' ' + (cx - w * .56) + ' ' + (cy - h) + ' ' + cx + ' ' + (cy - h) + 'C' + (cx + w * .56) + ' ' + (cy - h) + ' ' + (cx + w) + ' ' + (cy - h * .78) + ' ' + (cx + w) + ' ' + cy +
+      'C' + (cx + w) + ' ' + (cy + h * j) + ' ' + (cx + w * k) + ' ' + (cy + h) + ' ' + cx + ' ' + (cy + h) + 'C' + (cx - w * k) + ' ' + (cy + h) + ' ' + (cx - w) + ' ' + (cy + h * j) + ' ' + (cx - w) + ' ' + cy + 'Z" fill="' + skin + '"/>';
+    s += '<ellipse cx="' + (cx - w * .55) + '" cy="124" rx="7" ry="4.5" fill="#E58E7A" opacity=".22"/><ellipse cx="' + (cx + w * .55) + '" cy="124" rx="7" ry="4.5" fill="#E58E7A" opacity=".22"/>';
+    /* hair under open headwear */
+    if (L.hat === 'hair' || !L.hat) {
+      const hs = L.hs || 'crop';
+      if (hs === 'part') s += '<path d="M62 108C58 68 82 54 100 54C122 54 142 68 138 108C132 92 124 84 114 82C108 76 90 78 80 86C72 92 66 98 62 108Z" fill="' + hc + '"/><path d="M90 58C98 66 110 70 122 72" fill="none" stroke="rgba(255,255,255,.25)" stroke-width="2"/>';
+      else if (hs === 'slick') s += '<path d="M62 104C60 70 82 56 100 56C120 56 140 70 138 104C132 90 124 80 100 78C78 80 68 90 62 104Z" fill="' + hc + '"/><path d="M76 66Q100 54 126 68M72 76Q100 62 130 78" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="2"/>';
+      else s += '<path d="M60 104C56 66 80 52 100 52C122 52 144 66 140 104C136 88 126 74 100 74C76 74 66 88 60 104Z" fill="' + hc + '"/>';
+    }
+    /* age lines */
+    if (L.age >= 1) s += '<path d="M82 85Q100 80 118 85" fill="none" stroke="' + sk2 + '" stroke-width="1.8" stroke-linecap="round"/>';
+    if (L.age >= 2) s += '<path d="M84 91Q100 87 116 91M72 106l-5-2M72 110l-5 1M128 106l5-2M128 110l5 1M88 123Q84 131 86 139M112 123Q116 131 114 139" fill="none" stroke="' + sk2 + '" stroke-width="1.7" stroke-linecap="round"/>';
+    if (L.age >= 3) s += '<path d="M80 116Q86 120 92 117M108 117Q114 120 120 116" fill="none" stroke="' + sk2 + '" stroke-width="1.6" stroke-linecap="round"/>';
+    /* eyes + brows */
+    const big = L.eyes === 'big', er = big ? 3.9 : 3.3, ey = big ? 4.2 : 3;
+    s += '<ellipse class="fg-eye" cx="86" cy="108" rx="' + er + '" ry="' + ey + '" fill="' + ink + '"/><ellipse class="fg-eye" cx="114" cy="108" rx="' + er + '" ry="' + ey + '" fill="' + ink + '"/>';
+    s += '<circle cx="87.4" cy="106.8" r="1.1" fill="#fff"/><circle cx="115.4" cy="106.8" r="1.1" fill="#fff"/>';
+    s += '<path d="M79 107Q86 101.5 93 107M107 107Q114 101.5 121 107" fill="none" stroke="' + ink + '" stroke-width="1.8" stroke-linecap="round"/>';
+    const bt = L.brow[0] * .62, tl = L.brow[1];
+    s += '<path d="M75 ' + (99 - tl) + 'Q86 ' + (94.5 - tl * .3) + ' 97 ' + (99 + tl * .6) + 'M103 ' + (99 + tl * .6) + 'Q114 ' + (94.5 - tl * .3) + ' 125 ' + (99 - tl) + '" fill="none" stroke="' + (L.age >= 3 ? '#8E887E' : hc) + '" stroke-width="' + bt.toFixed(1) + '" stroke-linecap="round"/>';
+    if (L.glasses === 'round') s += '<circle cx="86" cy="108" r="10" fill="none" stroke="' + ink + '" stroke-width="2"/><circle cx="114" cy="108" r="10" fill="none" stroke="' + ink + '" stroke-width="2"/><path d="M96 108H104" stroke="' + ink + '" stroke-width="2"/>';
+    if (L.glasses === 'pince') s += '<ellipse cx="86" cy="108" rx="9" ry="7.4" fill="rgba(200,230,240,.25)" stroke="#2B2520" stroke-width="1.8"/><ellipse cx="114" cy="108" rx="9" ry="7.4" fill="rgba(200,230,240,.25)" stroke="#2B2520" stroke-width="1.8"/><path d="M95 106Q100 103 105 106" fill="none" stroke="#2B2520" stroke-width="1.8"/><path d="M123 112Q146 130 152 168" fill="none" stroke="#2B2520" stroke-width="1" opacity=".7"/>';
+    /* nose */
+    const n = L.nose;
+    s += '<path d="M100 110C' + (100 - 3 * n) + ' 121 ' + (96 - 2 * n) + ' 125.5 101 126.5" fill="none" stroke="#B88E66" stroke-width="2.4" stroke-linecap="round"/><path d="M95.5 127.5Q100 130 104.5 127.5" fill="none" stroke="#B88E66" stroke-width="1.8" stroke-linecap="round"/>';
+    /* beard (scaled to the face width) */
+    const bs = 'transform="translate(100 0) scale(' + (w / 38).toFixed(3) + ' 1) translate(-100 0)"';
+    if (L.beard === 'long') s += '<g ' + bs + '><path d="M62 118C56 160 74 198 100 210C126 198 144 160 138 118C130 136 118 142 100 142C82 142 70 136 62 118Z" fill="' + hc + '"/><path d="M80 150Q82 178 92 198M100 146V204M120 150Q118 178 108 198" fill="none" stroke="rgba(120,110,100,.28)" stroke-width="2"/></g>';
+    else if (L.beard === 'full') s += '<g ' + bs + '><path d="M63 119C60 158 82 170 100 170C118 170 140 158 137 119C130 135 118 139 100 139C82 139 70 135 63 119Z" fill="' + hc + '"/><path d="M84 150Q86 160 94 164M116 150Q114 160 106 164" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="2"/></g>';
+    else if (L.beard === 'short') s += '<g ' + bs + '><path d="M63 120C63 150 80 160 100 160C120 160 137 150 137 120C129 138 117 141 100 141C83 141 71 138 63 120Z" fill="' + hc + '"/></g>';
+    else if (L.beard === 'goatee') s += '<g ' + bs + '><path d="M85 139C85 156 94 170 100 176C106 170 115 156 115 139C108 145 92 145 85 139Z" fill="' + hc + '"/></g>';
+    if (L.beard !== 'none') s += '<path d="M88 137Q100 144 112 137" fill="none" stroke="' + skin + '" stroke-width="3" stroke-linecap="round"/>';
+    else s += '<path d="M87 135Q100 142 113 135" fill="none" stroke="#9A6B55" stroke-width="2.4" stroke-linecap="round"/>';
+    /* moustache */
+    const sm = { chevron: 'M80 128C88 120 96 124 100 128C104 124 112 120 120 128C112 134 104 132 100 130C96 132 88 134 80 128Z',
+      walrus: 'M74 130C82 120 96 123 100 129C104 123 118 120 126 130C126 142 114 141 108 134C104 132 96 132 92 134C86 141 74 142 74 130Z',
+      handle: 'M70 122C76 132 92 129 100 128C108 129 124 132 130 122C128 136 112 137 100 133C88 137 72 136 70 122Z' };
+    if (sm[L.stache]) s += '<path d="' + sm[L.stache] + '" fill="' + hc + '"/>';
+    else if (L.stache === 'thin') s += '<path d="M81 130Q90 125 100 129Q110 125 119 130" fill="none" stroke="' + hc + '" stroke-width="2.8" stroke-linecap="round"/>';
+    /* headwear */
+    const hat = L.hat;
+    if (hat === 'borik') s += '<path d="M56 94C54 58 76 44 100 44C124 44 146 58 144 94C136 82 120 76 100 76C80 76 64 82 56 94Z" fill="#4A3426"/><path d="M58 92C72 80 128 80 142 92" fill="none" stroke="' + acc + '" stroke-width="4"/><path d="M70 58l4 6M86 50l2 7M102 48v7M118 50l-2 7M132 58l-4 6" stroke="#7A5A42" stroke-width="2" stroke-linecap="round"/>';
+    if (hat === 'tymak') s += '<path d="M50 102C46 56 74 36 100 36C126 36 154 56 150 102L150 130C148 137 140 137 138 130L136 98C124 84 112 80 100 80C88 80 76 84 64 98L62 130C60 137 52 137 50 130Z" fill="#5A4030"/><path d="M60 62l5 7M76 48l3 8M100 40v8M124 48l-3 8M140 62l-5 7M56 100l6 4M144 100l-6 4M54 118l5 3M146 118l-5 3" stroke="#8A6A50" stroke-width="2.2" stroke-linecap="round"/><path d="M62 94C80 82 120 82 138 94" fill="none" stroke="' + acc + '" stroke-width="3.5"/>';
+    if (hat === 'kalpak') {
+      const pl = L.plume || acc;
+      s += '<path d="M60 94C58 60 74 36 100 32C126 36 142 60 140 94C130 82 118 78 100 78C82 78 70 82 60 94Z" fill="#F2EBDD" stroke="' + acc + '" stroke-width="3"/><path d="M60 92C76 82 124 82 140 92" fill="none" stroke="' + acc + '" stroke-width="6"/><path d="M72 88l5-5 5 5M90 85l5-5 5 5M108 85l5-5 5 5M126 88l5-5-5-5" fill="none" stroke="' + robe + '" stroke-width="1.8"/><circle cx="100" cy="64" r="6" fill="' + acc + '"/><circle cx="100" cy="64" r="2.4" fill="' + pl + '"/><g class="fg-plume"><path d="M100 34C94 14 108 8 112 0C112 14 118 22 100 34Z" fill="' + pl + '"/></g>';
+    }
+    if (hat === 'helmet') {
+      const pl = L.plume || acc;
+      s += '<path d="M58 98C56 56 78 38 100 36C122 38 144 56 142 98C132 84 118 78 100 78C82 78 68 84 58 98Z" fill="#9BA7AD" stroke="#5E6B71" stroke-width="3"/><path d="M62 90C84 80 116 80 138 90" fill="none" stroke="' + acc + '" stroke-width="4"/><path d="M100 36V16" stroke="#5E6B71" stroke-width="5" stroke-linecap="round"/><g class="fg-plume"><path d="M100 18C92 8 100 2 104 -2C108 6 110 12 100 18Z" fill="' + pl + '"/></g><path d="M58 98C54 120 56 140 66 150M142 98C146 120 144 140 134 150" fill="none" stroke="#7B878D" stroke-width="5" stroke-dasharray="3 4"/>';
+      if (L.nasal) s += '<path d="M100 78V106" stroke="#7B878D" stroke-width="4.5" stroke-linecap="round"/>';
+    }
+    if (hat === 'taqiya') s += '<path d="M64 88C64 62 80 52 100 52C120 52 136 62 136 88C124 78 112 76 100 76C88 76 76 78 64 88Z" fill="' + acc + '"/><path d="M66 86C80 78 120 78 134 86" fill="none" stroke="' + robe + '" stroke-width="3"/><path d="M80 68l5 5-5 5-5-5zM100 62l5 5-5 5-5-5zM120 68l5 5-5 5-5-5z" fill="' + robe + '" opacity=".75"/>';
     s += '</g><g class="fg-spk" fill="' + acc + '"><circle cx="30" cy="40" r="3"/><circle cx="172" cy="52" r="4"/><circle cx="160" cy="200" r="3"/><circle cx="38" cy="196" r="4"/></g></svg>';
     return s;
   }
-  window.AIQAP_FIG = { UI: UI, CATS: CATS, LIST: F, portrait: portrait };
+
+  /* ---- optional real portraits: drop assets/figures/<id>.jpg (or set "img") and the site restyles it automatically ---- */
+  const photo = f => f.img || ('assets/figures/' + f.id + '.jpg');
+  function filters() {
+    let s = '<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>';
+    CATS.forEach(c => {
+      const d = rgb(c.c[0]).map(v => Math.round(v * .42)), m = rgb(c.c[0]), l = rgb(c.c[2]);
+      const T = i => (d[i] / 255).toFixed(3) + ' ' + (m[i] / 255).toFixed(3) + ' ' + (l[i] / 255).toFixed(3);
+      s += '<filter id="fgf-' + c.id + '" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation=".7"/>' +
+        '<feColorMatrix type="matrix" values=".33 .33 .33 0 0 .33 .33 .33 0 0 .33 .33 .33 0 0 0 0 0 1 0"/>' +
+        '<feComponentTransfer><feFuncR type="linear" slope="1.3" intercept="-.12"/><feFuncG type="linear" slope="1.3" intercept="-.12"/><feFuncB type="linear" slope="1.3" intercept="-.12"/></feComponentTransfer>' +
+        '<feComponentTransfer><feFuncR type="discrete" tableValues="0 .2 .42 .66 .88 1"/><feFuncG type="discrete" tableValues="0 .2 .42 .66 .88 1"/><feFuncB type="discrete" tableValues="0 .2 .42 .66 .88 1"/></feComponentTransfer>' +
+        '<feComponentTransfer><feFuncR type="table" tableValues="' + T(0) + '"/><feFuncG type="table" tableValues="' + T(1) + '"/><feFuncB type="table" tableValues="' + T(2) + '"/></feComponentTransfer></filter>';
+    });
+    return s + '</defs></svg>';
+  }
+  Object.assign(UI.kk, { auto: 'Авто слайд', stop: 'Тоқтату', go: 'Қазақ тұлғалары' });
+  Object.assign(UI.ru, { auto: 'Авто-слайд', stop: 'Стоп', go: 'Казахские личности' });
+  Object.assign(UI.en, { auto: 'Auto slideshow', stop: 'Stop', go: 'Great Figures' });
+  window.AIQAP_FIG = { UI: UI, CATS: CATS, LIST: F, portrait: portrait, photo: photo, filters: filters };
 })();

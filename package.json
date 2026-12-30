@@ -1,6 +1,6 @@
 {
   "name": "aiqap-platform",
-  "version": "2.9.0",
+  "version": "3.0.0",
   "description": "AIQAP — AI tutor that teaches thinking (kk/ru/en). No dependencies.",
   "main": "server.js",
   "scripts": { "start": "node server.js" },

@@ -515,41 +515,127 @@ function pilotSection() {
     '</div></section>';
 }
 
-/* ===== v2.7: gallery of national figures ===== */
-const FG = { cat: 'bi', id: null };
+/* ===== v3.0: gallery of national figures (photo-ready portraits, auto slideshow) + «Did you know?» facts ===== */
+const FG = { cat: 'bi', id: null, auto: false };
+const FGA = { t: 0, hold: false };
+const FGMS = 7000;
 const figData = () => window.AIQAP_FIG || null;
+const reduceMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+const canHover = () => !!(window.matchMedia && matchMedia('(hover: hover)').matches);
 function figuresSection() {
   const D = figData(); if (!D) return '';
   const U = D.UI[L] || D.UI.kk;
-  return '<section class="band fg" id="figures" aria-labelledby="fgH"><div class="wrap"><p class="pl-eye rv">' + esc(U.eye) + '</p><h2 id="fgH" class="rv" style="--i:1">' + esc(U.t) + '</h2><p class="lead rv" style="--i:2">' + esc(U.p) + '</p>' +
-    '<div class="fg-tabs rv" id="fgTabs" style="--i:3" role="tablist" aria-label="' + esc(U.cats) + '"></div><p class="fg-cd" id="fgCd"></p>' +
+  return D.filters() + '<section class="band fg" id="figures" aria-labelledby="fgH"><div class="wrap"><p class="pl-eye rv">' + esc(U.eye) + '</p><h2 id="fgH" class="rv" style="--i:1">' + esc(U.t) + '</h2><p class="lead rv" style="--i:2">' + esc(U.p) + '</p>' +
+    '<div class="fg-bar rv" style="--i:3"><div class="fg-tabs" id="fgTabs" role="tablist" aria-label="' + esc(U.cats) + '"></div><button type="button" class="fg-auto" id="fgAuto" data-fauto aria-pressed="false"></button></div><p class="fg-cd" id="fgCd"></p>' +
     '<div class="fg-rail" id="fgRail" role="tablist" aria-label="' + esc(U.list) + '"></div><div id="fgDet" aria-live="polite"></div><p class="note">' + esc(U.note) + '</p></div></section>';
+}
+/* a stylised illustration; if a real portrait exists at assets/figures/<id>.jpg it is laid over it and restyled by an SVG filter in the category colours */
+const figPhotoBox = (D, x, cat) => '<span class="fg-ph" data-cat="' + cat.id + '">' + D.portrait(x, cat.c) + '<img class="fg-photo" src="' + esc(D.photo(x)) + '" alt="" decoding="async" style="filter:url(#fgf-' + cat.id + ')"></span>';
+function figPhotos(root) {
+  root.querySelectorAll('.fg-photo').forEach(im => {
+    const ok = () => { if (im.parentNode) im.parentNode.classList.add('has'); }, bad = () => im.remove();
+    im.addEventListener('load', ok); im.addEventListener('error', bad);
+    if (im.complete) (im.naturalWidth ? ok : bad)();
+  });
+}
+function figUpdateAuto() {
+  const D = figData(), b = document.getElementById('fgAuto'); if (!b || !D) return;
+  const U = D.UI[L] || D.UI.kk;
+  b.setAttribute('aria-pressed', FG.auto ? 'true' : 'false'); b.classList.toggle('on', FG.auto);
+  b.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18">' + (FG.auto ? '<path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/>' : '<path d="M8 5l11 7-11 7z" fill="currentColor"/>') + '</svg><span>' + esc(FG.auto ? U.stop : U.auto) + '</span>';
 }
 function figRender(root) {
   const D = figData(); if (!D) return; root = root || document;
+  const q = sel => root.querySelector(sel); if (!q('#fgTabs')) return;
   const U = D.UI[L] || D.UI.kk, cat = D.CATS.find(c => c.id === FG.cat) || D.CATS[0], ck = cat[L] || cat.kk;
   const list = D.LIST.filter(f => f.c === cat.id); if (!list.some(f => f.id === FG.id)) FG.id = list[0].id;
   const f = list.find(x => x.id === FG.id), fk = f[L] || f.kk, idx = list.indexOf(f);
-  const q = sel => root.querySelector(sel);
   q('#fgTabs').innerHTML = D.CATS.map(c => '<button type="button" role="tab" data-fcat="' + c.id + '" aria-selected="' + (c.id === cat.id) + '">' + esc((c[L] || c.kk).n) + '</button>').join('');
   q('#fgCd').textContent = ck.d;
-  q('#fgRail').innerHTML = list.map(x => '<button type="button" role="tab" data-fid="' + x.id + '" aria-selected="' + (x.id === f.id) + '">' + D.portrait(x, cat.c) + '<small>' + esc((x[L] || x.kk).n) + '</small></button>').join('');
-  const por = f.img ? '<img class="fg-img" src="' + esc(f.img) + '" alt="' + esc(fk.n) + '">' : D.portrait(f, cat.c);
-  q('#fgDet').innerHTML = '<article class="fg-card" style="--c1:' + cat.c[0] + ';--c2:' + cat.c[1] + ';--c3:' + cat.c[2] + '"><div class="fg-por">' + por + '<span class="fg-years">' + esc(fk.y) + '</span></div>' +
+  q('#fgRail').innerHTML = list.map(x => '<button type="button" role="tab" data-fid="' + x.id + '" aria-selected="' + (x.id === f.id) + '">' + figPhotoBox(D, x, cat) + '<small>' + esc((x[L] || x.kk).n) + '</small></button>').join('');
+  q('#fgDet').innerHTML = '<article class="fg-card" style="--c1:' + cat.c[0] + ';--c2:' + cat.c[1] + ';--c3:' + cat.c[2] + '"><div class="fg-por">' + figPhotoBox(D, f, cat) + '<span class="fg-years">' + esc(fk.y) + '</span></div>' +
     '<div class="fg-tx"><h3>' + esc(fk.n) + '</h3><p class="fg-role">' + esc(fk.r) + '</p><p class="fg-bio">' + esc(fk.b) + '</p><h4>' + esc(U.deeds) + '</h4><ol class="fg-d">' + fk.d.map((d, i) => '<li style="--i:' + i + '"><span>' + (i + 1) + '</span>' + esc(d) + '</li>').join('') + '</ol>' +
-    '<div class="fg-nav"><button type="button" data-fnav="-1" aria-label="' + esc(U.prev) + '"' + (list.length < 2 ? ' disabled' : '') + '>' + icon('ia') + '</button><span>' + (idx + 1) + ' / ' + list.length + '</span><button type="button" data-fnav="1" aria-label="' + esc(U.next) + '"' + (list.length < 2 ? ' disabled' : '') + '><svg aria-hidden="true" style="transform:scaleX(-1)"><use href="#ia"/></svg></button></div></div></article>';
+    '<div class="fg-nav"><button type="button" data-fnav="-1" aria-label="' + esc(U.prev) + '"' + (list.length < 2 ? ' disabled' : '') + '>' + icon('ia') + '</button><span>' + (idx + 1) + ' / ' + list.length + '</span><button type="button" data-fnav="1" aria-label="' + esc(U.next) + '"' + (list.length < 2 ? ' disabled' : '') + '><svg aria-hidden="true" style="transform:scaleX(-1)"><use href="#ia"/></svg></button></div></div>' +
+    (FG.auto ? '<div class="fg-prog" aria-hidden="true"><i style="animation-duration:' + FGMS + 'ms"></i></div>' : '') + '</article>';
+  figPhotos(root); figUpdateAuto();
+  const det = q('#fgDet'); if (canHover()) { det.onmouseenter = () => { FGA.hold = true; }; det.onmouseleave = () => { FGA.hold = false; }; }
+}
+function figStep(d) {
+  const D = figData(); if (!D) return;
+  const ls = D.LIST, i = Math.max(0, ls.findIndex(f => f.id === FG.id)), nx = ls[(i + d + ls.length) % ls.length];
+  FG.cat = nx.c; FG.id = nx.id; figRender();
+}
+function figAuto(on) {
+  clearInterval(FGA.t); FG.auto = !!on; FGA.hold = false;
+  if (on) FGA.t = setInterval(() => {
+    const sec = document.getElementById('figures');
+    if (!sec || !sec.isConnected) { clearInterval(FGA.t); FG.auto = false; return; }
+    if (document.hidden || FGA.hold) return;
+    const r = sec.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return;
+    figStep(1);
+  }, FGMS);
+  figRender();
+}
+const figManual = () => { if (FG.auto) { clearInterval(FGA.t); FG.auto = false; } };
+
+const FK = { cat: 'all', i: 0, hold: false, t: 0 };
+const FKMS = 9500;
+const factData = () => window.AIQAP_FACTS || null;
+function factList() {
+  const D = factData(); if (!D) return [];
+  if (FK.cat !== 'all') return D.LIST.filter(f => f.c === FK.cat);
+  const by = D.CATS.map(c => D.LIST.filter(f => f.c === c.id)), out = [];   // mix the categories instead of showing them in blocks
+  for (let i = 0; out.length < D.LIST.length; i++) by.forEach(a => { if (a[i]) out.push(a[i]); });
+  return out;
+}
+function factsSection() {
+  const D = factData(); if (!D) return '';
+  const U = D.UI[L] || D.UI.kk;
+  return '<section class="band alt fk" id="facts" aria-labelledby="fkH"><div class="wrap"><p class="pl-eye rv">' + esc(U.eye) + '</p><h2 id="fkH" class="rv" style="--i:1">' + esc(U.t) + '</h2><p class="lead rv" style="--i:2">' + esc(U.p.replace('{n}', D.LIST.length)) + '</p>' +
+    '<div class="fg-tabs fk-tabs rv" id="fkTabs" style="--i:3" role="tablist"></div><div id="fkCard" aria-live="polite"></div><p class="note">' + esc(U.note) + '</p></div></section>';
+}
+function factsRender(root) {
+  const D = factData(); if (!D) return; root = root || document;
+  const q = sel => root.querySelector(sel); if (!q('#fkTabs')) return;
+  const U = D.UI[L] || D.UI.kk, list = factList();
+  FK.i = ((FK.i % list.length) + list.length) % list.length;
+  const f = list[FK.i], cat = D.CATS.find(c => c.id === f.c), ft = f[L] || f.kk;
+  q('#fkTabs').innerHTML = '<button type="button" role="tab" data-kcat="all" aria-selected="' + (FK.cat === 'all') + '">' + esc(U.all) + '</button>' +
+    D.CATS.map(c => '<button type="button" role="tab" data-kcat="' + c.id + '" aria-selected="' + (FK.cat === c.id) + '">' + esc(c[L] || c.kk) + '</button>').join('');
+  q('#fkCard').innerHTML = '<article class="fk-card" style="--c1:' + cat.c[0] + ';--c2:' + cat.c[1] + ';--c3:' + cat.c[2] + '"><div class="fk-no"><span class="fk-cat">' + esc(cat[L] || cat.kk) + '</span><b>' + (FK.i + 1) + '</b><small>' + U.of + ' ' + list.length + '</small></div>' +
+    '<div class="fk-tx"><h3>' + esc(ft[0]) + '</h3><p>' + esc(ft[1]) + '</p><div class="fg-nav fk-nav"><button type="button" data-knav="-1" aria-label="' + esc(U.prev) + '">' + icon('ia') + '</button><button type="button" data-knav="1" aria-label="' + esc(U.next) + '"><svg aria-hidden="true" style="transform:scaleX(-1)"><use href="#ia"/></svg></button><button type="button" class="btn3" data-krnd>' + esc(U.rnd) + '</button></div></div>' +
+    (reduceMotion() ? '' : '<div class="fk-prog" aria-hidden="true"><i style="animation-duration:' + FKMS + 'ms"></i></div>') + '</article>';
+  const card = q('#fkCard'); if (canHover()) { card.onmouseenter = () => { FK.hold = true; }; card.onmouseleave = () => { FK.hold = false; }; }
+}
+function factsAuto() {
+  clearInterval(FK.t); if (reduceMotion()) return;
+  FK.t = setInterval(() => {
+    const sec = document.getElementById('facts');
+    if (!sec || !sec.isConnected) { clearInterval(FK.t); return; }
+    if (document.hidden || FK.hold) return;
+    const r = sec.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return;
+    FK.i++; factsRender();
+  }, FKMS);
+}
+const scrollToId = id => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' }); return el; };
+
+function glowRow() {
+  const F = figData(), K = factData(); if (!F && !K) return '';
+  const star = '<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22"><path d="M12 2l2.6 6.4L21 9.3l-4.9 4.3L17.5 21 12 17.5 6.5 21l1.4-7.4L3 9.3l6.4-.9z" fill="currentColor"/></svg>';
+  return '<div class="glow-row">' + (F ? '<button type="button" class="glow" data-fgo>' + star + '<span>' + esc((F.UI[L] || F.UI.kk).go) + '</span><i aria-hidden="true"></i></button>' : '') +
+    (K ? '<button type="button" class="glow alt" data-fkgo><span>' + esc((K.UI[L] || K.UI.kk).eye) + '</span><i aria-hidden="true"></i></button>' : '') + '</div>';
 }
 
 function pageHome(el) {
   const steps = [['ib', 's1T', 's1D', '#/material'], ['ig', 's2T', 's2D', '#/modes'], ['i2', 's3T', 's3D', '#/mode/socratic']];
   el.innerHTML = '<section class="hero"><div class="wrap"><div class="rv" style="--i:0">' + riskBanner() + '<h1>' + esc(t('heroT')) + '</h1><p class="motto">' + qm(200) + '<span>' + esc(t('motto')) + '</span></p><p class="lead">' + esc(t('heroP')) + '</p>' +
-    '<div class="cta"><a class="btn big" href="#/material">' + esc(t('heroCta1')) + icon('ir') + '</a><a class="btn3 big" href="#/modes">' + esc(t('heroCta2')) + '</a></div></div>' + emblemSVG() + '</div></section><div class="orn-b"></div>' + aqTeaser() + videoSlot() + reviewSection() + pilotSection() + figuresSection() +
+    '<div class="cta"><a class="btn big" href="#/material">' + esc(t('heroCta1')) + icon('ir') + '</a><a class="btn3 big" href="#/modes">' + esc(t('heroCta2')) + '</a></div>' + glowRow() + '</div>' + emblemSVG() + '</div></section><div class="orn-b"></div>' + aqTeaser() + videoSlot() + reviewSection() + pilotSection() + figuresSection() + factsSection() +
     '<section class="band"><div class="wrap">' + sh(t('howT'), 0) + '<div class="steps">' + steps.map((s, i) => '<a class="card step rv frame" style="--i:' + (i + 1) + '" href="' + s[3] + '"><span class="n">' + icon(s[0]) + '</span><h3>' + (i + 1) + '. ' + esc(t(s[1])) + '</h3><p>' + esc(t(s[2])) + '</p><span class="go">' + esc(t('start')) + icon('ir') + '</span></a>').join('') + '</div></div></section>' +
     divider() +
     '<section class="band"><div class="wrap trust"><div class="rv" style="--i:1">' + sh(t('trustT'), 150) + '<p class="lead">' + esc(t('trustP')) + '</p></div><div class="card frame rv" style="--i:2" id="trustDemo"></div></div></section>' +
     '<section class="band" style="padding-top:0"><div class="wrap"><div class="guide rv"><span class="gi">' + icon('itg') + '</span><div><h2>' + esc(t('guideT')) + '</h2><p>' + esc(t('guideP')) + '</p></div><a class="tgb" href="' + esc(window.AIQAP_TELEGRAM) + '" target="_blank" rel="noopener">' + icon('itg') + esc(t('guideBtn')) + '</a></div></div></section>' +
     '<section class="band alt"><div class="wrap">' + sh(t('modesPrev'), 0) + '<div class="chips" style="margin-top:1rem">' + ORDER.map((id, i) => '<a class="chip rv" style="--i:' + i + '" href="' + (id === 'progress' ? '#/progress' : '#/mode/' + id) + '">' + icon(MODES[id].ic) + esc(tx(MODES[id].t)) + '</a>').join('') + '</div></div></section>';
-  figRender(el);
+  clearInterval(FGA.t); FG.auto = false; figRender(el); factsRender(el); factsAuto();
   // a live sample of the double check
   const box = $('#trustDemo', el), tp = demoTopic(), card = tp.cards[0];
   const loop = async () => {
@@ -1537,9 +1623,15 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-close]')) { closeModal(); return; }
   if (e.target.closest('[data-rvopen]')) { reviewModal(); return; }
   if (e.target.closest('[data-aq]')) { aiqapModal(); return; }
-  { const fc = e.target.closest('[data-fcat]'); if (fc) { FG.cat = fc.dataset.fcat; FG.id = null; figRender(); return; }
-    const fi = e.target.closest('[data-fid]'); if (fi) { FG.id = fi.dataset.fid; figRender(); return; }
-    const fn = e.target.closest('[data-fnav]'); if (fn && figData()) { const D = figData(), ls = D.LIST.filter(f => f.c === FG.cat), i = ls.findIndex(f => f.id === FG.id); FG.id = ls[(i + (+fn.dataset.fnav) + ls.length) % ls.length].id; figRender(); return; } }
+  { const fc = e.target.closest('[data-fcat]'); if (fc) { figManual(); FG.cat = fc.dataset.fcat; FG.id = null; figRender(); return; }
+    const fi = e.target.closest('[data-fid]'); if (fi) { figManual(); FG.id = fi.dataset.fid; figRender(); return; }
+    const fn = e.target.closest('[data-fnav]'); if (fn && figData()) { figManual(); const D = figData(), ls = D.LIST.filter(f => f.c === FG.cat), i = ls.findIndex(f => f.id === FG.id); FG.id = ls[(i + (+fn.dataset.fnav) + ls.length) % ls.length].id; figRender(); return; }
+    if (e.target.closest('[data-fauto]')) { figAuto(!FG.auto); return; }
+    if (e.target.closest('[data-fgo]')) { if (scrollToId('figures')) setTimeout(() => figAuto(true), reduceMotion() ? 0 : 450); return; }
+    if (e.target.closest('[data-fkgo]')) { scrollToId('facts'); return; }
+    const kc = e.target.closest('[data-kcat]'); if (kc) { FK.cat = kc.dataset.kcat; FK.i = 0; factsRender(); factsAuto(); return; }
+    const kn = e.target.closest('[data-knav]'); if (kn) { FK.i += +kn.dataset.knav; factsRender(); factsAuto(); return; }
+    if (e.target.closest('[data-krnd]')) { FK.i = Math.floor(Math.random() * Math.max(1, factList().length)); factsRender(); factsAuto(); return; } }
   if (e.target.closest('[data-acc]')) { accountModal(); return; }
   const ak = e.target.closest('[data-aidask]'); if (ak && window.__aid) { window.__aid.ask(ak.dataset.aidask); return; }   // e.g. the rating page: «ask Ai-Dos how to climb»
   const sc = e.target.closest('[data-setcnt]'); if (sc) { const [k, n] = sc.dataset.setcnt.split(':'); cntSet(k, +n); return; }   // Ai-Dos link: open the mode with the suggested number of questions
