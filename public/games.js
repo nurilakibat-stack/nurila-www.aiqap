@@ -197,15 +197,17 @@
     c.fillStyle = col; c.beginPath(); c.moveTo(cx - 4 * s, cy - 6 * s); c.quadraticCurveTo(cx - 5 * s, cy + s, cx, cy + 2 * s); c.quadraticCurveTo(cx + 5 * s, cy + s, cx + 4 * s, cy - 6 * s); c.lineTo(cx + 2 * s, cy - 3 * s); c.lineTo(cx, cy - 7 * s); c.lineTo(cx - 2 * s, cy - 3 * s); c.closePath(); c.fill();
   }
 
-  /* the boy: takiya (with a plume), shapan, sash and boots. view 'back' = running away from us, 'side' = standing / kicking */
+  /* the boy (a 12-14 year-old): takiya without a plume, shapan, sash and boots; body slimmer and shorter, head relatively bigger */
+  var KX = .88, KY = .82, HS = 1.12;
+  function headT(c) { c.translate(0, -69); c.scale(HS / KX, HS / KY); c.translate(0, 69); }
+  /* old note: takiya, shapan, sash and boots. view 'back' = running away from us, 'side' = standing / kicking */
   function limb(ax, ay, a1, l1, bend, l2) { var kx = ax + Math.sin(a1) * l1, ky = ay + Math.cos(a1) * l1, a2 = a1 + bend; return { kx: kx, ky: ky, a2: a2, ex: kx + Math.sin(a2) * l2, ey: ky + Math.cos(a2) * l2 }; }
   function takiya(c, sway, tilt) {
     c.save(); if (tilt) { c.translate(0, -80); c.rotate(tilt); c.translate(0, 80); }
     c.strokeStyle = '#FFFDF5'; c.fillStyle = '#FFFDF5'; c.lineWidth = 1.3; c.lineCap = 'round';
-    [[-3.4, -111], [0, -114], [3.4, -111]].forEach(function (p) { c.beginPath(); c.moveTo(0, -98.5); c.quadraticCurveTo(p[0] * .4 + sway * .5, -106, p[0] + sway, p[1]); c.stroke(); c.beginPath(); c.arc(p[0] + sway, p[1], 1.4, 0, TAU); c.fill(); });
     var g = c.createLinearGradient(-13, 0, 13, 0); g.addColorStop(0, '#F3E2B8'); g.addColorStop(.5, CAP); g.addColorStop(1, '#EAD3A0');
-    c.beginPath(); c.moveTo(-12.8, -81); c.bezierCurveTo(-13, -94, -6, -99, 0, -99); c.bezierCurveTo(6, -99, 13, -94, 12.8, -81); c.closePath(); c.fillStyle = g; c.fill(); c.lineWidth = 1; c.strokeStyle = '#B58C3E'; c.stroke();
-    c.strokeStyle = TRIM; c.lineWidth = 1; c.beginPath(); c.moveTo(-6.5, -82); c.quadraticCurveTo(-5.5, -92, 0, -98); c.moveTo(6.5, -82); c.quadraticCurveTo(5.5, -92, 0, -98); c.moveTo(0, -82); c.lineTo(0, -98); c.stroke();
+    c.beginPath(); c.moveTo(-12.8, -81); c.bezierCurveTo(-13.2, -92, -6.5, -96.5, 0, -96.5); c.bezierCurveTo(6.5, -96.5, 13.2, -92, 12.8, -81); c.closePath(); c.fillStyle = g; c.fill(); c.lineWidth = 1; c.strokeStyle = '#B58C3E'; c.stroke();
+    c.strokeStyle = TRIM; c.lineWidth = 1; c.beginPath(); c.moveTo(-6.5, -82); c.quadraticCurveTo(-5.5, -91, 0, -95.5); c.moveTo(6.5, -82); c.quadraticCurveTo(5.5, -91, 0, -95.5); c.moveTo(0, -82); c.lineTo(0, -95.5); c.stroke();
     c.fillStyle = ROBE_D; rr(c, -13.2, -84.6, 26.4, 4.8, 2); c.fill();
     c.fillStyle = TRIM; for (var k = -4; k <= 4; k++) { c.beginPath(); c.arc(k * 3, -82.2, .9, 0, TAU); c.fill(); }
     c.restore();
@@ -240,15 +242,17 @@
     c.fillStyle = TRIM; c.fillRect(-13.2, -44, 27.4, 1.1); c.fillRect(-13.4, -39.5, 27.8, 1.1);
     c.fillStyle = SASH; c.beginPath(); c.moveTo(-11, -38.4); c.lineTo(-17 + sw, -28); c.lineTo(-12.6, -27); c.lineTo(-8, -38.4); c.closePath(); c.fill();
     sideArm(c, 1, -61, -.45 * ak - .05, .7, ROBE);
+    c.save(); headT(c);
     c.fillStyle = SKIN_D; rr(c, -2.4, -69, 6.6, 6, 2); c.fill();
     c.fillStyle = SKIN; c.beginPath(); c.arc(1, -77, 11.6, 0, TAU); c.fill();
-    c.save(); c.beginPath(); c.arc(1, -77, 11.6, 0, TAU); c.clip(); c.fillStyle = HAIR; c.beginPath(); c.ellipse(-7.5, -76, 9, 13, 0, 0, TAU); c.fill(); c.restore();
+    c.save(); c.beginPath(); c.arc(1, -77, 11.6, 0, TAU); c.clip(); c.fillStyle = HAIR; c.beginPath(); c.ellipse(-8.2, -77.5, 8.2, 11, 0, 0, TAU); c.fill(); c.restore();
     c.fillStyle = SKIN; c.beginPath(); c.arc(12.1, -76.2, 2.3, 0, TAU); c.fill();
     c.fillStyle = SKIN_D; blob(c, -1.2, -76.3, 2.3, 3.1);
-    c.fillStyle = '#2b2b2b'; c.beginPath(); c.arc(6.2, -78.6, 1.6, 0, TAU); c.fill(); c.fillStyle = '#fff'; c.beginPath(); c.arc(6.7, -79.1, .5, 0, TAU); c.fill();
+    c.fillStyle = '#2b2b2b'; c.beginPath(); c.arc(6.2, -78.4, 2, 0, TAU); c.fill(); c.fillStyle = '#fff'; c.beginPath(); c.arc(6.9, -79.1, .7, 0, TAU); c.fill();
     c.strokeStyle = '#2b2b2b'; c.lineWidth = 1; c.beginPath(); c.moveTo(3.6, -81.6); c.quadraticCurveTo(6, -82.6, 8.4, -81.4); c.stroke();
-    c.fillStyle = 'rgba(224,120,100,.35)'; blob(c, 7, -73, 3, 2); c.strokeStyle = '#8A4B3A'; c.lineWidth = 1; c.beginPath(); c.arc(8, -73.2, 2.4, .25, 1.5); c.stroke();
+    c.fillStyle = 'rgba(224,120,100,.45)'; blob(c, 6.2, -73, 3.4, 2.3); c.strokeStyle = '#8A4B3A'; c.lineWidth = 1; c.beginPath(); c.arc(8, -73.2, 2.4, .25, 1.5); c.stroke();
     takiya(c, Math.sin(t * 2.2) * 1.2, 0);
+    c.restore();
     c.restore();
   }
   function drawBack(c, o, ph, bob, t) {
@@ -280,10 +284,13 @@
       c.fillStyle = SKIN; c.beginPath(); c.arc(hx2, hy2, 3.3, 0, TAU); c.fill();
       if (side > 0) hnd = [hx2, hy2 - bob];
     });
-    c.fillStyle = SKIN_D; rr(c, -3.8, -69, 7.6, 6, 2); c.fill();
-    c.fillStyle = SKIN; blob(c, -11.4, -76.5, 2.2, 3.2); blob(c, 11.4, -76.5, 2.2, 3.2);
-    c.fillStyle = HAIR; blob(c, 0, -77, 11.6, 11.8);
+    c.save(); headT(c);
+    c.fillStyle = SKIN_D; rr(c, -4.4, -70, 8.8, 8, 2); c.fill();
+    c.fillStyle = SKIN; blob(c, -11.6, -76, 2.6, 3.6); blob(c, 11.6, -76, 2.6, 3.6);
+    c.fillStyle = SKIN; blob(c, 0, -72, 9.4, 6);
+    c.fillStyle = HAIR; c.beginPath(); c.moveTo(-11.2, -82); c.bezierCurveTo(-12.4, -76, -10.6, -72.4, -8, -71.6); c.quadraticCurveTo(0, -70.2, 8, -71.6); c.bezierCurveTo(10.6, -72.4, 12.4, -76, 11.2, -82); c.closePath(); c.fill();
     takiya(c, run ? Math.sin(ph) * 1.6 : Math.sin(t * 2.2) * 1.2, run ? Math.sin(ph) * .04 : 0);
+    c.restore();
     c.restore();
     return hnd;
   }
@@ -292,15 +299,15 @@
     var bob = run ? Math.abs(Math.sin(ph)) * 2.6 : Math.sin(t * 2.4) * .6 + .6;
     c.save(); c.translate(x, y); c.scale(f * s, s);
     c.fillStyle = 'rgba(0,0,0,.2)'; c.beginPath(); c.ellipse(0, 1.5, 21, 5.2, 0, 0, TAU); c.fill();
-    c.lineCap = 'round'; c.lineJoin = 'round';
+    c.lineCap = 'round'; c.lineJoin = 'round'; c.scale(KX, KY);
     if (o.lean) { c.translate(0, -30); c.rotate(o.lean); c.translate(0, 30); }
     var hnd = back ? drawBack(c, o, ph, bob, t) : (drawSide(c, o, t, bob), null);
     c.restore();
-    if (hnd && o.out) { o.out.x = x + f * hnd[0] * s; o.out.y = y + hnd[1] * s; }
+    if (hnd && o.out) { o.out.x = x + f * hnd[0] * s * KX; o.out.y = y + hnd[1] * s * KY; }
   }
   function footAt(th, bend, kx, gy, S, K) {       // where the langi touches the kicking foot
     var k0x = 4 + Math.sin(th) * 15, k0y = -30 + Math.cos(th) * 15, a2 = th - bend, fx = k0x + Math.sin(a2) * 15, fy = k0y + Math.cos(a2) * 15;
-    return { x: kx + (fx + Math.cos(a2) * 3) * S, y: gy + (fy - Math.sin(a2) * 3) * S - 14 * K };
+    return { x: kx + (fx + Math.cos(a2) * 3) * S * KX, y: gy + (fy - Math.sin(a2) * 3) * S * KY - 14 * K };
   }
 
   /* folk proverbs shown on a banner in each game (kk, ru, en) */
@@ -712,7 +719,7 @@
 
   /* ---------- menu + entry ---------- */
   var ICONS = {
-    run: '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M17 15q7-11 14 0z" fill="#FFF4DA" stroke="#7A5A1C" stroke-width="1.8"/><path d="M24 4v5" stroke="#7A5A1C" stroke-width="1.6" stroke-linecap="round"/><circle cx="24" cy="18" r="5.4" fill="#F0C9A0"/><path d="M17 15h14" stroke="#0B4F4C" stroke-width="2.4"/><path d="M16 25h16l4 15H12z" fill="#12706A" stroke="#0B4F4C" stroke-width="1.6" stroke-linejoin="round"/><rect x="16" y="31" width="16" height="3.2" fill="#B8513C"/><path d="M12 38h24" stroke="#E0B866" stroke-width="2"/><rect x="16" y="40" width="6" height="5" rx="1.5" fill="#4A2E1B"/><rect x="26" y="40" width="6" height="5" rx="1.5" fill="#4A2E1B"/></svg>',
+    run: '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M17 15q7-11 14 0z" fill="#FFF4DA" stroke="#7A5A1C" stroke-width="1.8"/><circle cx="24" cy="18" r="5.4" fill="#F0C9A0"/><path d="M17 15h14" stroke="#0B4F4C" stroke-width="2.4"/><path d="M16 25h16l4 15H12z" fill="#12706A" stroke="#0B4F4C" stroke-width="1.6" stroke-linejoin="round"/><rect x="16" y="31" width="16" height="3.2" fill="#B8513C"/><path d="M12 38h24" stroke="#E0B866" stroke-width="2"/><rect x="16" y="40" width="6" height="5" rx="1.5" fill="#4A2E1B"/><rect x="26" y="40" width="6" height="5" rx="1.5" fill="#4A2E1B"/></svg>',
     asyk: '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M15 6q9-3 18 0c4 3 2 9-2 12-3 2-3 4 0 6 4 3 6 9 2 13q-9 4-18 0c-4-4-2-10 2-13 3-2 3-4 0-6-4-3-6-9-2-12z" fill="#FFF4DA" stroke="#7A5A1C" stroke-width="2.6" stroke-linejoin="round"/></svg>',
     langi: '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 26C17 20 12 14 11 8M24 26C22 18 22 12 24 5M24 26C27 18 32 12 38 9M24 26c8-3 12-8 12-14" fill="none" stroke="#F2A99A" stroke-width="3.4" stroke-linecap="round"/><circle cx="24" cy="30" r="8" fill="#FFF1D2" stroke="#7A5A1C" stroke-width="2.4"/><rect x="18" y="36" width="12" height="6" rx="2.5" fill="#B9C4C3" stroke="#5a6b6a" stroke-width="2"/></svg>'
   };

@@ -66,7 +66,7 @@ function allowAuth(ip) { const now = Date.now(); let h = authHits.get(ip); if (!
 /* ---------- score, levels and rating (same JSON-file storage as the accounts) ----------
    A finished session sends {kind, n, c}; the server decides the points, so the page cannot invent a score.
    Besides real users the rating lists the virtual "Ai-Dos companions" (BOTS below) so it is never empty. */
-const VERSION = '3.0.0';                                  // shown by /api/health, so a stale server.js on the host is easy to spot
+const VERSION = '3.1.0';                                  // shown by /api/health, so a stale server.js on the host is easy to spot
 const TZ = 5 * 3600e3;                                   // Kazakhstan, UTC+5
 const dayKey = ts => new Date(ts + TZ).toISOString().slice(0, 10);
 function weekStart(ts) { const d = new Date(ts + TZ), dow = (d.getUTCDay() + 6) % 7; return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - dow) - TZ; }

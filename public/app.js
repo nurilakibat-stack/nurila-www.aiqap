@@ -114,7 +114,7 @@ const CAUSE = /себебі|сондықтан|өйткені|болғандық
 let tT;
 function toast(s) { const e = $('#toast'); e.textContent = s; e.hidden = false; clearTimeout(tT); tT = setTimeout(() => { e.hidden = true; }, 3400); }
 let lastFocus = null;
-function openModal(html, label) { lastFocus = document.activeElement; const d = $('#dlg'); d.innerHTML = '<div class="orn-b"></div>' + html; d.setAttribute('aria-label', label || ''); $('#ov').hidden = false; const f = d.querySelector('input[type=text],button,a'); if (f) f.focus(); }
+function openModal(html, label) { lastFocus = document.activeElement; const d = $('#dlg'); d.innerHTML = '<div class="orn-b"></div>' + html; d.setAttribute('aria-label', label || ''); $('#ov').hidden = false; const f = d.querySelector('input[type=text]'); if (!f) d.tabIndex = -1; (f || d).focus({ preventScroll: true }); d.scrollTop = 0; }
 function closeModal() { $('#ov').hidden = true; $('#dlg').innerHTML = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
 const icon = (id, cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' aria-hidden="true"><use href="#' + id + '"/></svg>';
 const QM = 'M20 15V9C20 4 15 1.5 11 2.5C7 3.5 6 7.5 8 9.5C10 11.5 13 10 12 8M20 9C20 4 25 1.5 29 2.5C33 3.5 34 7.5 32 9.5C30 11.5 27 10 28 8';
@@ -778,12 +778,27 @@ function pageMaterial(el) {
   render();
 }
 
+const MODE_GROUPS = [
+  { n: 1, ids: ['socratic', 'case', 'peer'], t: { kk: 'Түсін', ru: 'Понять', en: 'Understand' }, d: { kk: 'Тақырыпты өз сөзіңмен, сұрақтар арқылы түсін.', ru: 'Разберите тему своими словами, через вопросы.', en: 'Make sense of the topic through questions and discussion.' } },
+  { n: 2, ids: ['flash', 'feynman'], t: { kk: 'Жатта', ru: 'Запомнить', en: 'Remember' }, d: { kk: 'Білгеніңді ұмытпау үшін қайталап, өз сөзіңмен айт.', ru: 'Закрепите знания: повторение и пересказ.', en: 'Lock it in with spaced repetition and retelling.' } },
+  { n: 3, ids: ['diag', 'quiz', 'game'], t: { kk: 'Тексер', ru: 'Проверить', en: 'Test yourself' }, d: { kk: 'Деңгейіңді біл, тест тапсыр немесе ойнап жат.', ru: 'Узнайте уровень, пройдите тест или поиграйте.', en: 'Find your level, take a quiz or learn by playing.' } }
+];
+function modeCard(id, i) {
+  const m = MODES[id]; if (!m) return '';
+  return '<article class="card mc rv" style="--i:' + (i + 2) + '"><div class="mt"><span class="ic">' + icon(m.ic) + '</span><button type="button" class="ib" data-info="' + id + '" aria-label="' + esc(t('infoH') + ' — ' + tx(m.t)) + '"><span>i</span></button></div><h3>' + esc(tx(m.t)) + '</h3><p>' + esc(tx(m.d)) + '</p><div class="ft2"><a class="btn" href="#/mode/' + id + '">' + esc(t('start')) + icon('ir') + '</a></div></article>';
+}
 function pageModes(el) {
+  const adv = advice(), top = adv[0], rest = adv.slice(1);
+  const hero = '<section class="md-hero rv" style="--i:1" aria-labelledby="mdH"><div class="md-hx"><span class="md-eye">' + icon('lg-icon') + esc(tx({ kk: 'Ai-Dos таңдасы', ru: 'Выбор Ai-Dos', en: 'Ai-Dos picks' })) + '</span>' +
+    '<h2 id="mdH">' + esc(top.txt) + '</h2><p>' + esc(tx({ kk: 'Қайсысын таңдарыңды білмесең, осыдан баста. Келесі қадамды өзім ұсынамын.', ru: 'Не знаете, с чего начать? Начните отсюда: следующий шаг подскажу сам.', en: 'Not sure where to begin? Start here: I suggest the next step.' })) + '</p></div>' +
+    '<a class="btn big glowbtn" href="' + top.href + '"' + (top.cnt ? ' data-setcnt="' + top.cnt[0] + ':' + top.cnt[1] + '"' : '') + '>' + esc(tx({ kk: 'Осыдан бастау', ru: 'Начать отсюда', en: 'Start here' })) + icon('ir') + '</a></section>' +
+    (rest.length ? '<details class="md-more rv" style="--i:1"><summary>' + esc(tx({ kk: 'Басқа кеңестер', ru: 'Другие советы', en: 'More tips' })) + ' (' + rest.length + ')</summary>' + adviceHTML(rest) + '</details>' : '');
+  let k = 0;
+  const groups = MODE_GROUPS.map(g => '<section class="md-grp" aria-labelledby="mg' + g.n + '"><div class="md-gh rv"><span class="md-n">' + g.n + '</span><div><h2 id="mg' + g.n + '">' + esc(tx(g.t)) + '</h2><p>' + esc(tx(g.d)) + '</p></div></div><div class="cards">' + g.ids.filter(id => MODES[id]).map(id => modeCard(id, k++)).join('') + '</div></section>').join('');
+  const pm = MODES.progress, prog_ = pm ? '<a class="md-prog rv" href="#/progress">' + icon(pm.ic) + '<span><b>' + esc(tx(pm.t)) + '</b>' + esc(tx(pm.d)) + '</span>' + icon('ir') + '</a>' : '';
   el.innerHTML = '<div class="wrap"><div class="ph rv">' + sh(t('modesT'), 0, 'h1') + '<p class="lead">' + esc(t('modesP')) + '</p></div>' +
     '<div class="actbar rv" style="--i:1;margin:0 0 1.4rem"><b>' + esc(t('active')) + ':</b><span class="v">' + esc(matLabel()) + '</span><span class="aist"></span><a class="btn" href="#/material">' + esc(t('changeMat')) + '</a></div>' +
-    '<section class="card frame aidos rv" style="--i:1"><h2>' + icon('lg-icon') + ' ' + esc(t('aidosH')) + '</h2>' + adviceHTML(advice()) + '</section>' +
-    '<div class="cards">' + ORDER.map((id, i) => { const m = MODES[id], href = id === 'progress' ? '#/progress' : '#/mode/' + id;
-      return '<article class="card mc rv" style="--i:' + (i + 2) + '"><div class="mt"><span class="ic">' + icon(m.ic) + '</span><button type="button" class="ib" data-info="' + id + '" aria-label="' + esc(t('infoH') + ' — ' + tx(m.t)) + '"><span>i</span></button></div><h3>' + esc(tx(m.t)) + '</h3><p>' + esc(tx(m.d)) + '</p><div class="ft2"><a class="btn" href="' + href + '">' + esc(t('start')) + icon('ir') + '</a></div></article>'; }).join('') + '</div></div>';
+    hero + groups + prog_ + '</div>';
   setAIStatus();
 }
 
