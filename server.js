@@ -37,11 +37,60 @@ const DAILY = Number(env.DAILY_LIMIT) || 3000;      // AI requests per day for t
 const PUBLIC = path.join(__dirname, 'public');
 const DATA = path.resolve(env.DATA_DIR || path.join(__dirname, 'data'));
 
-/* ---------- accounts storage (JSON files; swap for a database later without touching the routes) ---------- */
+/* ---------- accounts storage ----------
+   Files in DATA_DIR are the working copy. If UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are set (a free Upstash Redis database),
+   every change is also mirrored there and everything is restored from there when the server starts. That is what keeps accounts and history
+   on a host with a temporary disk (Render Free wipes its files on every deploy, restart and idle sleep). Without the two variables nothing changes. */
 fs.mkdirSync(path.join(DATA, 'state'), { recursive: true });
 const readJSON = (f, d) => { try { return JSON.parse(fs.readFileSync(path.join(DATA, f), 'utf8')); } catch (e) { return d; } };
-const writeJSON = (f, o) => { const p = path.join(DATA, f), tmp = p + '.' + process.pid + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(o)); fs.renameSync(tmp, p); };
-const DB = { users: readJSON('users.json', { users: {}, byEmail: {} }), sessions: readJSON('sessions.json', {}) };
+const RURL = String(env.UPSTASH_REDIS_REST_URL || '').trim().replace(/^["']|["']$/g, '').replace(/\/$/, ''), RTOK = String(env.UPSTASH_REDIS_REST_TOKEN || '').trim().replace(/^["']|["']$/g, '');
+const REMOTE = !!(RURL && RTOK);
+let remoteReady = false;           // true only after a successful restore: a failed start must never overwrite good remote data with an empty local copy
+async function rcmd(args) {
+  const r = await fetch(RURL, { method: 'POST', headers: { authorization: 'Bearer ' + RTOK, 'content-type': 'application/json' }, body: JSON.stringify(args), signal: AbortSignal.timeout(8000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error || 'HTTP ' + r.status);
+  return j.result;
+}
+const RQ = new Map(); let rTimer = null, rBusy = false;      // pending remote writes, one per key (a newer value replaces an older one)
+function rqueue(id, args) { if (!remoteReady) return; RQ.set(id, args); if (!rTimer) rTimer = setTimeout(rflush, 1500); }
+async function rflush() {
+  rTimer = null; if (rBusy) { rTimer = setTimeout(rflush, 1500); return; }
+  rBusy = true; const items = [...RQ]; RQ.clear(); let failed = false;
+  for (const [id, args] of items) { try { await rcmd(args); } catch (e) { failed = true; console.error('[remote] ' + id + ': ' + e.message); if (!RQ.has(id)) RQ.set(id, args); } }
+  rBusy = false; if (RQ.size && !rTimer) rTimer = setTimeout(rflush, failed ? 15000 : 1500);
+}
+const writeJSON = (f, o) => {
+  const p = path.join(DATA, f), tmp = p + '.' + process.pid + '.tmp', str = JSON.stringify(o);
+  fs.writeFileSync(tmp, str); fs.renameSync(tmp, p); rqueue(f, ['SET', 'aiqap:' + f, str]);
+};
+const writeState = (uid, str) => { const file = path.join(DATA, 'state', uid + '.json'), tmp = file + '.tmp'; fs.writeFileSync(tmp, str); fs.renameSync(tmp, file); rqueue('state:' + uid, ['HSET', 'aiqap:state', uid, str]); };
+async function restore() {
+  if (!REMOTE) return;
+  for (let k = 0; k < 3 && !remoteReady; k++) {
+    try {
+      for (const f of ['users.json', 'sessions.json', 'board.json']) {
+        const v = await rcmd(['GET', 'aiqap:' + f]);
+        if (typeof v === 'string' && v) { JSON.parse(v); fs.writeFileSync(path.join(DATA, f), v); }
+        else if (fs.existsSync(path.join(DATA, f))) RQ.set(f, ['SET', 'aiqap:' + f, fs.readFileSync(path.join(DATA, f), 'utf8')]);   // first run: send what is already here
+      }
+      const h = await rcmd(['HGETALL', 'aiqap:state']), pairs = Array.isArray(h) ? h : Object.entries(h || {}).flat();
+      for (let i = 0; i + 1 < pairs.length; i += 2) if (/^[\w-]{8,64}$/.test(pairs[i])) fs.writeFileSync(path.join(DATA, 'state', pairs[i] + '.json'), String(pairs[i + 1]));
+      remoteReady = true;
+    } catch (e) { console.error('[remote] restore failed (' + (k + 1) + '/3): ' + e.message); await new Promise(r => setTimeout(r, 1000 * (k + 1))); }
+  }
+  console.log(remoteReady ? '[remote] storage connected: accounts and history are restored' : '[remote] storage NOT reachable: working with local files only, nothing is mirrored until the next start');
+  if (remoteReady && RQ.size) rTimer = setTimeout(rflush, 500);
+}
+const DB = { users: { users: {}, byEmail: {} }, sessions: {} }, BOARD = {};
+function loadAll() {
+  DB.users = readJSON('users.json', { users: {}, byEmail: {} }); DB.sessions = readJSON('sessions.json', {});
+  for (const k of Object.keys(BOARD)) delete BOARD[k];
+  Object.assign(BOARD, readJSON('board.json', null) || {});
+  if (!BOARD.users || typeof BOARD.users !== 'object') BOARD.users = {};      // a missing or odd file must never take the rating down
+  if (!BOARD.stats || typeof BOARD.stats !== 'object') BOARD.stats = {};
+}
+loadAll();
 const saveUsers = () => writeJSON('users.json', DB.users), saveSessions = () => writeJSON('sessions.json', DB.sessions);
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const hashPw = async (pw, salt) => (await scrypt(pw, salt, 64)).toString('hex');
@@ -66,18 +115,18 @@ function allowAuth(ip) { const now = Date.now(); let h = authHits.get(ip); if (!
 /* ---------- score, levels and rating (same JSON-file storage as the accounts) ----------
    A finished session sends {kind, n, c}; the server decides the points, so the page cannot invent a score.
    Besides real users the rating lists the virtual "Ai-Dos companions" (BOTS below) so it is never empty. */
-const VERSION = '3.2.0';                                  // shown by /api/health, so a stale server.js on the host is easy to spot
+const VERSION = '3.3.0';                                  // shown by /api/health, so a stale server.js on the host is easy to spot
 const TZ = 5 * 3600e3;                                   // Kazakhstan, UTC+5
 const dayKey = ts => new Date(ts + TZ).toISOString().slice(0, 10);
 function weekStart(ts) { const d = new Date(ts + TZ), dow = (d.getUTCDay() + 6) % 7; return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - dow) - TZ; }
 const weekKey = ts => dayKey(weekStart(ts) + 3600e3);
-const BOARD = readJSON('board.json', null) || {};
-if (!BOARD.users || typeof BOARD.users !== 'object') BOARD.users = {};      // a missing or odd file must never take the rating down
-if (!BOARD.stats || typeof BOARD.stats !== 'object') BOARD.stats = {};
 let boardT = null;
 function flushBoard() { clearTimeout(boardT); boardT = null; try { writeJSON('board.json', BOARD); } catch (e) { console.error('[board]', e.message); } }
 const saveBoard = () => { clearTimeout(boardT); boardT = setTimeout(flushBoard, 1500); };
-for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { flushBoard(); process.exit(0); });
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
+  flushBoard(); clearTimeout(rTimer);
+  Promise.race([rflush(), new Promise(r => setTimeout(r, 5000))]).finally(() => process.exit(0));   // a redeploy must not lose the last changes
+});
 /* ---------- history is kept for the last 30 days only ---------- */
 const KEEP_DAYS = 30;
 function pruneState(st, now) {
@@ -91,7 +140,7 @@ function sweepHistory() {
   try {
     for (const f of fs.readdirSync(path.join(DATA, 'state'))) {
       if (!f.endsWith('.json')) continue; const file = path.join(DATA, 'state', f);
-      try { const st = JSON.parse(fs.readFileSync(file, 'utf8')), before = JSON.stringify(st), after = JSON.stringify(pruneState(st, now)); if (before !== after) { fs.writeFileSync(file + '.tmp', after); fs.renameSync(file + '.tmp', file); n++; } } catch (e) {}
+      try { const st = JSON.parse(fs.readFileSync(file, 'utf8')), before = JSON.stringify(st), after = JSON.stringify(pruneState(st, now)); if (before !== after) { writeState(f.slice(0, -5), after); n++; } } catch (e) {}
     }
     for (const uid in BOARD.users) { const d = BOARD.users[uid].days || {}, ks = Object.keys(d).sort(); while (ks.length > KEEP_DAYS) delete d[ks.shift()]; }
     saveBoard();
@@ -318,7 +367,7 @@ const norm = u => String(u || '').replace(/[#?].*$/, '').replace(/\/$/, '').toLo
 const server = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0];
   try {
-    if (url === '/api/health') return send(res, 200, { ok: true, ai: !!KEY, search: !!KEY && SEARCH, model: KEY ? MODEL : null, accounts: true, ocr: !!KEY, board: true, v: VERSION });
+    if (url === '/api/health') return send(res, 200, { ok: true, ai: !!KEY, search: !!KEY && SEARCH, model: KEY ? MODEL : null, accounts: true, ocr: !!KEY, board: true, store: REMOTE ? (remoteReady ? 'remote' : 'remote-down') : 'files', v: VERSION });
 
     if (url === '/api/run' && req.method === 'POST') {
       if (!KEY) return send(res, 503, { error: 'no_key' });
@@ -364,6 +413,7 @@ const server = http.createServer(async (req, res) => {
       const rec = { t: Date.now(), kind: String(b.kind || '').slice(0, 20), mode: String(b.mode || '').slice(0, 20), lang: String(b.lang || '').slice(0, 3), r: b.r > 0 ? 1 : b.r < 0 ? -1 : 0, note: String(b.note || '').slice(0, 300), uid: me ? me.id : null };
       let size = 0; try { size = fs.statSync(f).size; } catch (e) {}
       if (size < 5e6) fs.appendFile(f, JSON.stringify(rec) + '\n', () => {});   // one line per vote; read it with any text editor
+      if (remoteReady) rcmd(['RPUSH', 'aiqap:feedback', JSON.stringify(rec)]).catch(e => console.error('[remote] feedback: ' + e.message));
       return send(res, 200, { ok: true });
     }
 
@@ -455,7 +505,7 @@ const server = http.createServer(async (req, res) => {
       if (url === '/api/state' && req.method === 'PUT') {
         const b = await readBody(req, 3000000);
         if (!b.state || typeof b.state !== 'object') return send(res, 400, { error: 'state' });
-        const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(pruneState(b.state, Date.now()))); fs.renameSync(tmp, file);
+        writeState(me.id, JSON.stringify(pruneState(b.state, Date.now())));
         return send(res, 200, { ok: true });
       }
       return send(res, 404, { error: 'not_found' });
@@ -470,5 +520,7 @@ const server = http.createServer(async (req, res) => {
     else res.end();
   }
 });
-sweepHistory(); setInterval(sweepHistory, 24 * 3600 * 1000).unref();
-server.listen(PORT, () => console.log('AIQAP: http://localhost:' + PORT + (KEY ? ' (AI: ' + MODEL + ')' : ' (AI key missing: only the ready topics work)')));
+restore().then(() => {
+  loadAll(); sweepHistory(); setInterval(sweepHistory, 24 * 3600 * 1000).unref();
+  server.listen(PORT, () => console.log('AIQAP: http://localhost:' + PORT + (KEY ? ' (AI: ' + MODEL + ')' : ' (AI key missing: only the ready topics work)')));
+});
