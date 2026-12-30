@@ -752,3 +752,13 @@ body.fs-lock{overflow:hidden}
 .md-prog span{display:grid;gap:.1rem;font-size:.93rem;color:var(--mut)}.md-prog b{font-size:1.05rem;color:var(--ink)}
 @media(max-width:34rem){.md-hero .glowbtn{width:100%;justify-content:center}}
 @media(prefers-reduced-motion:reduce){.md-hero .glowbtn{animation:none}}
+
+/* ===== v3.2: waiting card (proverb / «Did you know?») inside the double-check indicator ===== */
+.dc-tip{flex:1 0 100%;margin-top:.2rem;padding:.65rem .9rem .7rem;border-radius:.85rem;background:var(--tq3);border:1px solid var(--tq2);color:var(--ink);animation:dctip .55s var(--ease) both}
+.dc-tip small{display:block;margin-bottom:.25rem;font:700 .66rem/1 var(--bf);letter-spacing:.07em;text-transform:uppercase;color:#7A5A1C}
+.dc-tip p{margin:0;font:500 .9rem/1.5 var(--bf)}
+.dc-tip p b{font-weight:700;color:var(--deep)}
+@keyframes dctip{from{opacity:0;transform:translateY(.35rem)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.dc-tip{animation:none}}
+@media(max-width:520px){.dc{margin-left:0}.dc-tip p{font-size:.86rem}}
+.dc{scroll-margin-bottom:6rem}

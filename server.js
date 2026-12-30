@@ -66,7 +66,7 @@ function allowAuth(ip) { const now = Date.now(); let h = authHits.get(ip); if (!
 /* ---------- score, levels and rating (same JSON-file storage as the accounts) ----------
    A finished session sends {kind, n, c}; the server decides the points, so the page cannot invent a score.
    Besides real users the rating lists the virtual "Ai-Dos companions" (BOTS below) so it is never empty. */
-const VERSION = '3.1.0';                                  // shown by /api/health, so a stale server.js on the host is easy to spot
+const VERSION = '3.2.0';                                  // shown by /api/health, so a stale server.js on the host is easy to spot
 const TZ = 5 * 3600e3;                                   // Kazakhstan, UTC+5
 const dayKey = ts => new Date(ts + TZ).toISOString().slice(0, 10);
 function weekStart(ts) { const d = new Date(ts + TZ), dow = (d.getUTCDay() + 6) % 7; return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - dow) - TZ; }
@@ -271,7 +271,7 @@ async function claude({ system, prompt, content, tier, max, search }) {
 }
 
 /* ---------- HTTP helpers ---------- */
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json', '.pdf': 'application/pdf' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json', '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.woff2': 'font/woff2' };
 const SEC = {
   'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin',
   'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://i.ytimg.com; media-src 'self' https:; frame-src https://www.youtube-nocookie.com; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'"
@@ -298,7 +298,17 @@ function serveStatic(req, res) {
     const live = (ext === '.html' || ext === '.js' || ext === '.css') && !/^\/vendor\//.test(p);
     const etag = 'W/"' + s.size.toString(16) + '-' + Math.round(s.mtimeMs).toString(16) + '"';
     if (live && req.headers['if-none-match'] === etag) { res.writeHead(304, Object.assign({ etag, 'cache-control': 'no-cache' }, SEC)); return res.end(); }
-    res.writeHead(200, Object.assign({ 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': live ? 'no-cache' : 'public, max-age=3600' }, live ? { etag } : {}, SEC));
+    const head = Object.assign({ 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': live ? 'no-cache' : 'public, max-age=3600', 'accept-ranges': 'bytes' }, live ? { etag } : {}, SEC);
+    /* Safari and iOS play a video only if the server answers Range requests (206 Partial Content); the same lets any browser seek */
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    if (m && (m[1] || m[2])) {
+      let a = m[1] === '' ? Math.max(0, s.size - +m[2]) : +m[1], b = m[1] === '' || m[2] === '' ? s.size - 1 : Math.min(+m[2], s.size - 1);
+      if (a > b || a >= s.size) { res.writeHead(416, Object.assign({ 'content-range': 'bytes */' + s.size }, SEC)); return res.end(); }
+      res.writeHead(206, Object.assign(head, { 'content-range': 'bytes ' + a + '-' + b + '/' + s.size, 'content-length': b - a + 1 }));
+      return req.method === 'HEAD' ? res.end() : fs.createReadStream(file, { start: a, end: b }).pipe(res);
+    }
+    res.writeHead(200, Object.assign(head, { 'content-length': s.size }));
+    if (req.method === 'HEAD') return res.end();
     fs.createReadStream(file).pipe(res);
   });
 }

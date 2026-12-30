@@ -310,7 +310,7 @@
     return { x: kx + (fx + Math.cos(a2) * 3) * S * KX, y: gy + (fy - Math.sin(a2) * 3) * S * KY - 14 * K };
   }
 
-  /* folk proverbs shown on a banner in each game (kk, ru, en) */
+  /* folk proverbs (kk, ru, en): not shown during play any more (they distracted from the question); used on the result screen and on the waiting card */
   var PV = [
     ['Көш жүре түзеледі.', 'Караван в пути выравнивается.', 'The caravan straightens itself out on the road.'],
     ['Оқу — инемен құдық қазғандай.', 'Учение — как копать колодец иглой.', 'Learning is like digging a well with a needle.'],
@@ -327,13 +327,15 @@
     ['Оқусыз білім жоқ, білімсіз күнің жоқ.', 'Без учения нет знаний, без знаний нет жизни.', 'No knowledge without study, no future without knowledge.']
   ];
 
+  window.AIQAP_PROVERBS = PV; /* the waiting card in app.js shows them while the AI writes an answer */
+
   /* ---------- shared engine ---------- */
   function make(box, cfg, game) {
     var tt = tr(cfg.lang), G = { box: box, cfg: cfg, game: game, tt: tt, qs: cfg.qs, qi: 0, score: 0, combo: 0, best: 0, correct: 0, answered: 0, wrong: [], answers: [], parts: [], floats: [], timers: [], shake: 0, t: 0, paused: false, rm: reduced(), cleanups: [], q: null, qt: 0, stopped: false };
     box.innerHTML = '<div class="gm card frame gm-' + game + '"><div class="gm-hud">' +
       '<span class="gm-st"><small>' + esc(tt('score')) + '</small><b data-sc>0</b></span><span class="gm-st gm-cbs"><small>' + esc(tt('combo')) + '</small><b data-cb>×1</b></span><span class="gm-st"><small>' + esc(tt('q')) + '</small><b data-pg></b></span>' +
       '<button type="button" class="gm-pz" data-pz aria-label="' + esc(tt('pause')) + '" title="' + esc(tt('pause')) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"/></svg></button></div>' +
-      '<p class="gm-q" data-q></p><div class="gm-stage" tabindex="0"><canvas></canvas><div class="gm-ov"></div><div class="gm-nk" aria-hidden="true"><p></p><small></small></div></div><div class="gm-ctl"></div><p class="gm-fb" data-fb aria-live="polite"></p>' +
+      '<p class="gm-q" data-q></p><div class="gm-stage" tabindex="0"><canvas></canvas><div class="gm-ov"></div></div><div class="gm-ctl"></div><p class="gm-fb" data-fb aria-live="polite"></p>' +
       '<p class="note gm-how">' + esc(tt(game === 'run' ? 'hRun' : game === 'asyk' ? 'hAsyk' : 'hLangi')) + '</p></div>';
     G.el = box.firstChild; G.stage = G.el.querySelector('.gm-stage'); G.cv = G.stage.querySelector('canvas'); G.ov = G.stage.querySelector('.gm-ov'); G.ctl = G.el.querySelector('.gm-ctl');
     G.ctx = G.cv.getContext('2d'); G.cw = ''; G.onFit = null;
@@ -365,12 +367,6 @@
       if (extra) { var e = document.createElement('span'); e.textContent = ' ' + extra; fb.appendChild(e); }
       if (!ok) { var s = document.createElement('span'); s.textContent = ' ' + tt('answerIs') + ': ' + G.q.opts[G.q.ci].t + '.'; fb.appendChild(s); }
       if (G.q.q0.why) { var w = document.createElement('span'); w.className = 'gm-why'; w.textContent = ' ' + G.q.q0.why; fb.appendChild(w); }
-    };
-    G.pv = shuffle(PV.map(function (x, i) { return i; })); G.pvn = 0;
-    G.nk = function () {
-      var el = G.stage.querySelector('.gm-nk'), i = G.pv[G.pvn++ % G.pv.length], li = Math.max(0, LANGS.indexOf(cfg.lang));
-      el.querySelector('p').textContent = '\u00AB' + PV[i][li] + '\u00BB'; el.querySelector('small').textContent = tt('prov');
-      el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
     };
     G.clearSay = function () { var fb = G.el.querySelector('[data-fb]'); fb.textContent = ''; fb.className = 'gm-fb'; };
     G.burst = function (x, y, n, cols, o) {
@@ -471,7 +467,7 @@
       if (Math.abs(dx) > 28) move(dx > 0 ? 1 : -1); else { var r = G.stage.getBoundingClientRect(); move(e.clientX - r.left < r.width / 2 ? -1 : 1); }
     });
     function spawnGate() {
-      var q = G.prep(G.qi, 3); gate = { d: DG, q: q, done: false, hit: -1 }; G.setQ(q.text); G.clearSay(); G.hud(); G.nk();
+      var q = G.prep(G.qi, 3); gate = { d: DG, q: q, done: false, hit: -1 }; G.setQ(q.text); G.clearSay(); G.hud();
       leg.innerHTML = ''; q.opts.forEach(function (o, i) { var b = document.createElement('button'); b.type = 'button'; b.className = 'gm-lg'; b.dataset.ln = i; b.style.setProperty('--c', LANE_C[i]); var s = document.createElement('b'); s.textContent = 'ABC'[i]; var sp = document.createElement('span'); sp.textContent = o.t; b.append(s, sp); leg.appendChild(b); });
       phase = 'gate';
     }
@@ -571,7 +567,7 @@
     }
     G.onFit = layout;
     function next() {
-      var q = G.prep(G.qi, 4); G.setQ(q.text); G.clearSay(); G.hud(); G.nk(); G.ov.innerHTML = ''; plaq = [];
+      var q = G.prep(G.qi, 4); G.setQ(q.text); G.clearSay(); G.hud(); G.ov.innerHTML = ''; plaq = [];
       slots = q.opts.map(function (o, i) { var p = document.createElement('div'); p.className = 'gm-pl'; var b = document.createElement('b'); b.textContent = 'ABCD'[i]; var s = document.createElement('span'); s.textContent = o.t; p.append(b, s); G.ov.appendChild(p); plaq.push(p); return { sc: 0, rot: 0, fall: 0, vy: 0, dy: 0, dx: 0, glow: 0, wob: 0, delay: i * .1 }; });
       layout(); st = 'in'; aimT = Math.random() * 3; thrown = null; hitInfo = null; lastAim = -1; btn.disabled = true; inT = 0;
       G.after(.55 + slots.length * .1, function () { st = 'aim'; btn.disabled = false; });
@@ -655,7 +651,7 @@
     var level = function () { return Math.min(5, G.combo); };
     G.onFit = function () { G.el.classList.toggle('gm-nar', G.w < 640); }; G.onFit();
     function next() {
-      var q = G.prep(G.qi, 4); G.setQ(q.text); G.clearSay(); G.hud(); G.nk(); G.ov.innerHTML = ''; plaq = [];
+      var q = G.prep(G.qi, 4); G.setQ(q.text); G.clearSay(); G.hud(); G.ov.innerHTML = ''; plaq = [];
       var row = document.createElement('div'); row.className = 'gm-row'; G.ov.appendChild(row);
       q.opts.forEach(function (o, i) { var b = document.createElement('button'); b.type = 'button'; b.className = 'gm-pl gm-pb'; b.style.animationDelay = (i * .08) + 's'; var n = document.createElement('b'); n.textContent = i + 1; var s = document.createElement('span'); s.textContent = o.t; b.append(n, s); b.onclick = function () { choose(i); }; row.appendChild(b); plaq.push(b); });
       st = 'idle'; fly = null; kt = -1; lg.mode = 'hop'; var g = gm(); lg.x = g.tap.x; lg.y = g.tap.y; lg.rot = 0;

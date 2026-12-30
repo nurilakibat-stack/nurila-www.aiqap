@@ -253,25 +253,48 @@ async function aiRun(task, payload, chk) {
 function aiFail(e) { const c = e && e.code; if (c === 'not_granted') { AI.mode = 'demo'; AI.sample = null; setAIStatus(); toast(t('aiDenied')); } else if (c === 'rate_limited') toast(t('aiBusy')); else toast(t('aiErr')); }
 
 /* Double-check indicator: "Step 1 drafting → Step 2 checking against sources → confirmed ✓" (at least 0.8 s) */
+/* Waiting card: while the AI writes (up to a minute), a proverb or a «Did you know?» fact appears inside the indicator and changes every 9 s.
+   It shows only after 1.2 s, so a quick answer never flashes it. aria-hidden: a screen reader must not announce every change. */
+function waitTip(el) {
+  const PVs = window.AIQAP_PROVERBS || [], FCs = (window.AIQAP_FACTS && window.AIQAP_FACTS.LIST) || [], li = Math.max(0, ['kk', 'ru', 'en'].indexOf(L));
+  const mix = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  if (!PVs.length && !FCs.length) return { stop() {} };
+  const pq = mix(PVs.map((x, i) => i)), fq = mix(FCs.map((x, i) => i)); let n = Math.floor(Math.random() * 2), tm = 0, box = null;
+  const lbP = tx({ kk: 'Мақал', ru: 'Пословица', en: 'Proverb' }), lbF = tx({ kk: 'Білесіз бе?', ru: 'Знаете ли вы?', en: 'Did you know?' });
+  const next = () => {
+    if (!el.isConnected) return;
+    const useP = (n++ % 2 === 0 && pq.length) || !fq.length; let lab, html;
+    if (useP) { const i = pq.shift(); pq.push(i); lab = lbP; html = '<p>\u00AB' + esc(PVs[i][li]) + '\u00BB</p>'; }
+    else { const i = fq.shift(); fq.push(i); const f = FCs[i][L] || FCs[i].kk; lab = lbF; html = '<p><b>' + esc(f[0]) + '.</b> ' + esc(f[1]) + '</p>'; }
+    const first = !box; if (first) { box = document.createElement('div'); box.className = 'dc-tip'; box.setAttribute('aria-hidden', 'true'); el.append(box); }
+    box.style.animation = 'none'; void box.offsetWidth; box.style.animation = '';
+    box.innerHTML = '<small>' + esc(lab) + '</small>' + html;
+    if (first) box.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+    tm = setTimeout(next, 9000);
+  };
+  tm = setTimeout(next, 1200);
+  return { stop() { clearTimeout(tm); if (box) { box.remove(); box = null; } } };
+}
 function checker(parent, quiet) {
   const el = document.createElement('div'); el.className = 'dc'; el.setAttribute('role', 'status');
   el.innerHTML = '<span class="s" data-k="1"><i></i><em></em></span><span class="arr" aria-hidden="true">→</span><span class="s" data-k="2"><i></i><em></em></span>';
   $('[data-k="1"] em', el).textContent = t('dc1'); $('[data-k="2"] em', el).textContent = t('dc2');
   el.querySelectorAll('em').forEach(e => { e.style.fontStyle = 'normal'; });
   parent.append(el); if (!quiet) el.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
-  const t0 = Date.now(); let cur = 0;
+  const t0 = Date.now(); let cur = 0; const tip = quiet ? { stop() {} } : waitTip(el);
   const set = n => $$('.s', el).forEach(s => { const k = +s.dataset.k; s.classList.toggle('on', k === n); s.classList.toggle('ok', k < n); });
   const ctl = {
     el, step(n) { if (n <= cur) return; cur = n; set(Math.min(n, 3)); },
     async demo() { ctl.step(1); await wait(420); ctl.step(2); await wait(420); },
     async done(kind) {
+      tip.stop();
       if (cur < 2) ctl.step(2);
       const dt = Date.now() - t0; if (dt < 800) await wait(800 - dt);
       set(3); el.classList.add('done');
       $('[data-k="2"] em', el).textContent = kind === 'demo' ? t('dcDemo') : kind === 'ok' ? t('dc3') : t('unverified');
       await wait(reduced ? 200 : 650);
     },
-    remove() { el.remove(); }
+    remove() { tip.stop(); el.remove(); }
   };
   ctl.step(1); return ctl;
 }
@@ -1307,13 +1330,32 @@ async function showSession(box, info) {
   slot.innerHTML = cmpHTML(j); const f = fbRow('result', info.kind); if (f) slot.append(f); slot.hidden = false;
 }
 
+/* Source of the guide: config.js may give a string or a list. A path to an own mp4/webm is preferred; a YouTube id/link stays as the fallback
+   (if the file is not uploaded yet, or the browser cannot play it, the player swaps to YouTube by itself). */
+function vidSrc() {
+  const v = window.AIQAP_VIDEOS || {}, pick = v[L] || v.kk || v.ru || v.en || '';
+  let file = null, yt = null;
+  for (const x of (Array.isArray(pick) ? pick : [pick])) {
+    const raw = String(x || '').trim(); if (!raw) continue;
+    if (!file && /^(\/|https:\/\/)[^\s"'<>]+\.(mp4|webm)(\?[^\s"'<>]*)?$/i.test(raw)) file = raw;
+    else if (!yt) { const m = /(?:youtu\.be\/|[?&]v=|embed\/)([\w-]{6,20})/.exec(raw) || (/^[\w-]{6,20}$/.test(raw) ? [0, raw] : null); if (m) yt = m[1]; }
+  }
+  return file || yt ? { file, yt } : null;
+}
+const vidTag = (src, auto) => '<video controls ' + (auto ? 'autoplay ' : 'preload="metadata" ') + 'playsinline src="' + esc(src.file) + (auto ? '' : '#t=0.1') + '"' + (src.yt ? ' data-yt="' + esc(src.yt) + '"' : '') + '></video>';
+const vidThumb = yt => '<button type="button" class="vplay" data-yt="' + esc(yt) + '" aria-label="' + esc(t('vidPlay')) + '"><img src="https://i.ytimg.com/vi/' + esc(yt) + '/hqdefault.jpg" alt=""><span aria-hidden="true">▶</span></button>';
+/* a missing or unplayable own file → YouTube (the error event does not bubble, so it is caught on the capture phase) */
+document.addEventListener('error', e => {
+  const v = e.target; if (!(v && v.tagName === 'VIDEO' && v.dataset.yt)) return;
+  const yt = v.dataset.yt, box = v.closest('.vf-vid');
+  if (box) { v.outerHTML = '<iframe src="https://www.youtube-nocookie.com/embed/' + encodeURIComponent(yt) + '?autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="' + esc(t('vfT')) + '"></iframe>'; }
+  else v.outerHTML = vidThumb(yt);
+}, true);
+
 /* --- video guide on the home page (settings in config.js) --- */
 function videoSlot() {
-  const v = window.AIQAP_VIDEOS || {}, raw = String(v[L] || v.kk || v.ru || v.en || '').trim(); if (!raw) return '';
-  const yt = (/(?:youtu\.be\/|[?&]v=|embed\/)([\w-]{6,20})/.exec(raw) || (/^[\w-]{6,20}$/.test(raw) ? [0, raw] : null)), file = /^(\/|https:\/\/)[^\s"'<>]+\.(mp4|webm)(\?[^\s"'<>]*)?$/i.test(raw);
-  if (!yt && !file) return '';
-  const body = file ? '<video controls preload="metadata" playsinline src="' + esc(raw) + '"></video>'
-    : '<button type="button" class="vplay" data-yt="' + esc(yt[1]) + '" aria-label="' + esc(t('vidPlay')) + '"><img src="https://i.ytimg.com/vi/' + esc(yt[1]) + '/hqdefault.jpg" alt=""><span aria-hidden="true">▶</span></button>';
+  const src = vidSrc(); if (!src) return '';
+  const body = src.file ? vidTag(src, false) : vidThumb(src.yt);
   return '<section class="band" id="vid"><div class="wrap">' + sh(t('vidH'), 0) + '<p class="lead">' + esc(t('vidP')) + '</p><div class="vid card frame rv">' + body + '</div></div></section>';
 }
 
@@ -1590,15 +1632,10 @@ function initAidos() {
 initAidos();
 
 /* ===================== VIDEO GUIDE (home page): a quiet card at the bottom-left that opens a small player. Source: window.AIQAP_VIDEOS in config.js ===================== */
-function vfSource() {
-  const v = window.AIQAP_VIDEOS || {}, raw = String(v[L] || v.kk || v.ru || v.en || '').trim(); if (!raw) return null;
-  const yt = /(?:youtu\.be\/|[?&]v=|embed\/)([\w-]{6,20})/.exec(raw) || (/^[\w-]{6,20}$/.test(raw) ? [0, raw] : null);
-  if (yt) return { yt: yt[1] };
-  return /^(\/|https:\/\/)[^\s"'<>]+\.(mp4|webm)(\?[^\s"'<>]*)?$/i.test(raw) ? { file: raw } : null;
-}
+const vfSource = vidSrc;
 const VF = { el: null, open: false };
 function vfPlayer(src) {
-  if (src.file) return '<video controls autoplay playsinline src="' + esc(src.file) + '"></video>';
+  if (src.file) return vidTag(src, true);
   return '<iframe src="https://www.youtube-nocookie.com/embed/' + encodeURIComponent(src.yt) + '?autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="' + esc(t('vfT')) + '"></iframe>';
 }
 function vfDraw() {
