@@ -362,6 +362,7 @@ function navigate(noAnim) {
   swap(page, dir);
   renderNav(); renderCrumbs(); setAIStatus(); vfDraw();
   document.title = (r.name === 'home' ? 'AIQAP — ' + t('motto') : (r.name === 'mode' ? tx(MODES[r.id].t) : t('nav' + r.name[0].toUpperCase() + r.name.slice(1))) + ' · AIQAP');
+  window.AIQAP_ROUTE = r; document.dispatchEvent(new CustomEvent('aiqap:page', { detail: r }));   // v3.4: the guided tour and the mode panels listen to this
 }
 function swap(page, dir) {
   const stage = $('#stage'), old = [...stage.children];
@@ -401,6 +402,7 @@ function renderHeader() {
   lb.innerHTML = u ? avHTML(u, Score.me ? Score.me.lvl | 0 : 0) + '<span class="ln">' + esc(u.name) + '</span>'
     : icon('iu', 'ui') + '<span class="ln">' + esc(t('login')) + '</span>';
   lb.setAttribute('aria-label', u ? t('pT') + ': ' + u.name : t('login'));
+  document.documentElement.dataset.auth = u ? '1' : '0';
 }
 function renderFooter() { $('#manH').textContent = MANI[L]; $('#manAlt').innerHTML = Object.keys(MANI).filter(k => k !== L).map(k => '<span lang="' + k + '">' + esc(MANI[k]) + '</span>').join(''); }
 function infoModal(id) {
