@@ -850,3 +850,8 @@ body.fs-lock{overflow:hidden}
 }
 @keyframes mipm{from{transform:translateY(100%)}to{transform:none}}@keyframes mipmo{to{transform:translateY(100%)}}
 @media(prefers-reduced-motion:reduce){.mi-pan,.mi-dim,.tw-dim,.tw-card{animation:none}}
+
+/* ===== v3.5: install link (pwa.js) and the owner's statistics page (stats.html) ===== */
+.tr-link .pwa{margin-left:1.1rem;display:inline-block}
+.tr-link .pwa-i{display:inline-flex}
+.pwa-n{display:block;margin-top:.45rem;max-width:22rem;font-size:.85rem;line-height:1.4;color:var(--mut)}

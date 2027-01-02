@@ -6,6 +6,7 @@
      POST /api/sources  → real web search for sources on a topic
      /api/auth/*        → accounts: register, login, logout, profile, password
      GET|PUT /api/state → the signed-in user's saved progress (synced across devices)
+     POST /api/ev, GET /api/stats → anonymous counters and the owner's statistics page (needs ADMIN_TOKEN)
    The Anthropic API key lives only here (environment variable), never in the page.
    Accounts are stored as JSON files in DATA_DIR (passwords hashed with scrypt, sessions in httpOnly cookies). */
 const http = require('http');
@@ -69,7 +70,7 @@ async function restore() {
   if (!REMOTE) return;
   for (let k = 0; k < 3 && !remoteReady; k++) {
     try {
-      for (const f of ['users.json', 'sessions.json', 'board.json']) {
+      for (const f of ['users.json', 'sessions.json', 'board.json', 'stats.json']) {
         const v = await rcmd(['GET', 'aiqap:' + f]);
         if (typeof v === 'string' && v) { JSON.parse(v); fs.writeFileSync(path.join(DATA, f), v); }
         else if (fs.existsSync(path.join(DATA, f))) RQ.set(f, ['SET', 'aiqap:' + f, fs.readFileSync(path.join(DATA, f), 'utf8')]);   // first run: send what is already here
@@ -92,6 +93,71 @@ function loadAll() {
 }
 loadAll();
 const saveUsers = () => writeJSON('users.json', DB.users), saveSessions = () => writeJSON('sessions.json', DB.sessions);
+
+/* ---------- anonymous statistics (v3.5) ----------
+   Counts only: which page or mode was opened, how far the tour got, how many different browsers came and how many came back.
+   A browser is a random id kept in that browser; only a short hash of it is stored here. No IP, no name, no e-mail, no text the learner typed.
+   Read it at /stats.html with the ADMIN_TOKEN (environment variable); without that variable the page stays off. */
+const STATS = { days: {}, first: {} };
+function loadStats() {
+  const s = readJSON('stats.json', null);
+  STATS.days = s && s.days && typeof s.days === 'object' ? s.days : {}; STATS.first = s && s.first && typeof s.first === 'object' ? s.first : {};
+}
+loadStats();
+let statsT = null;
+function flushStats() {
+  clearTimeout(statsT); statsT = null;
+  const keep = Object.keys(STATS.days).sort().slice(-180), days = {}; for (const k of keep) days[k] = STATS.days[k];
+  STATS.days = days;
+  const fk = Object.keys(STATS.first); if (fk.length > 60000) for (const k of fk.slice(0, fk.length - 60000)) delete STATS.first[k];
+  try { writeJSON('stats.json', STATS); } catch (e) { console.error('[stats]', e.message); }
+}
+const saveStats = () => { if (!statsT) statsT = setTimeout(flushStats, 60000); };     // at most one write a minute, so the free Upstash quota is never a worry
+const EVENTS = new Set(['visit', 'page', 'welcome', 'tour', 'pwa', 'lang']);
+function stat(name, cid) {
+  const now = Date.now(), dk = dayKey(now), d = STATS.days[dk] || (STATS.days[dk] = { v: {}, ev: {} });
+  if (Object.keys(d.ev).length < 400 || d.ev[name]) d.ev[name] = (d.ev[name] || 0) + 1;
+  if (cid) {
+    const h = crypto.createHash('sha256').update('aiqap:' + cid).digest('hex').slice(0, 10);
+    if (Object.keys(d.v).length < 30000) d.v[h] = 1;
+    if (!STATS.first[h]) STATS.first[h] = dk;
+  }
+  saveStats();
+}
+const evHits = new Map(), statHits = new Map();
+function statsReport() {
+  const days = Object.keys(STATS.days).sort().slice(-60), out = [], firstSeen = STATS.first;
+  const vis = k => Object.keys((STATS.days[k] || {}).v || {});
+  for (const k of days) {
+    const v = vis(k), nw = v.filter(h => firstSeen[h] === k).length;
+    out.push({ day: k, visitors: v.length, fresh: nw, returning: v.length - nw, ev: (STATS.days[k] || {}).ev || {} });
+  }
+  // D1 / D7: of the browsers first seen on a day, how many came again the next day / within 7 days (only days old enough to judge)
+  const today = dayKey(Date.now()), addDays = (k, n) => new Date(Date.parse(k + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  let c1 = 0, r1 = 0, c7 = 0, r7 = 0;
+  for (const k of Object.keys(STATS.days).sort()) {
+    const cohort = vis(k).filter(h => firstSeen[h] === k); if (!cohort.length) continue;
+    if (addDays(k, 1) < today) { c1 += cohort.length; const nx = new Set(vis(addDays(k, 1))); r1 += cohort.filter(h => nx.has(h)).length; }
+    if (addDays(k, 7) < today) { c7 += cohort.length; const set = new Set(); for (let i = 1; i <= 7; i++) vis(addDays(k, i)).forEach(h => set.add(h)); r7 += cohort.filter(h => set.has(h)).length; }
+  }
+  const sum = (from, f) => days.filter(k => k >= from).reduce((n, k) => n + f(k), 0);
+  const all = new Set(); days.forEach(k => vis(k).forEach(h => all.add(h)));
+  const w0 = addDays(today, -6), w1 = new Set(); days.filter(k => k >= w0).forEach(k => vis(k).forEach(h => w1.add(h)));
+  const total = {}; for (const k of days) for (const e in (STATS.days[k].ev || {})) total[e] = (total[e] || 0) + STATS.days[k].ev[e];
+  return { today, days: out, unique60: all.size, unique7: w1.size, d1: c1 ? { n: c1, back: r1 } : null, d7: c7 ? { n: c7, back: r7 } : null, total, store: REMOTE ? (remoteReady ? 'remote' : 'remote-down') : 'files' };
+}
+async function recentFeedback(n) {
+  try {
+    if (remoteReady) { const l = await rcmd(['LRANGE', 'aiqap:feedback', -n, -1]); return (l || []).map(x => { try { return JSON.parse(x); } catch (e) { return null; } }).filter(Boolean); }
+    return fs.readFileSync(path.join(DATA, 'feedback.jsonl'), 'utf8').trim().split('\n').slice(-n).map(x => { try { return JSON.parse(x); } catch (e) { return null; } }).filter(Boolean);
+  } catch (e) { return []; }
+}
+const ADMIN = String(env.ADMIN_TOKEN || '').trim().replace(/^["']|["']$/g, '');
+function isAdmin(req) {
+  if (ADMIN.length < 8) return false;
+  const given = String(req.headers['x-admin-token'] || '').trim(), a = crypto.createHash('sha256').update(given).digest(), b = crypto.createHash('sha256').update(ADMIN).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const hashPw = async (pw, salt) => (await scrypt(pw, salt, 64)).toString('hex');
 const pubUser = u => ({ id: u.id, name: u.name, email: u.email, av: u.av | 0, hide: !!u.hide });
@@ -115,7 +181,7 @@ function allowAuth(ip) { const now = Date.now(); let h = authHits.get(ip); if (!
 /* ---------- score, levels and rating (same JSON-file storage as the accounts) ----------
    A finished session sends {kind, n, c}; the server decides the points, so the page cannot invent a score.
    Besides real users the rating lists the virtual "Ai-Dos companions" (BOTS below) so it is never empty. */
-const VERSION = '3.4.0';                                  // shown by /api/health, so a stale server.js on the host is easy to spot
+const VERSION = '3.5.0';                                  // shown by /api/health, so a stale server.js on the host is easy to spot
 const TZ = 5 * 3600e3;                                   // Kazakhstan, UTC+5
 const dayKey = ts => new Date(ts + TZ).toISOString().slice(0, 10);
 function weekStart(ts) { const d = new Date(ts + TZ), dow = (d.getUTCDay() + 6) % 7; return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - dow) - TZ; }
@@ -124,7 +190,7 @@ let boardT = null;
 function flushBoard() { clearTimeout(boardT); boardT = null; try { writeJSON('board.json', BOARD); } catch (e) { console.error('[board]', e.message); } }
 const saveBoard = () => { clearTimeout(boardT); boardT = setTimeout(flushBoard, 1500); };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
-  flushBoard(); clearTimeout(rTimer);
+  flushBoard(); flushStats(); clearTimeout(rTimer);
   Promise.race([rflush(), new Promise(r => setTimeout(r, 5000))]).finally(() => process.exit(0));   // a redeploy must not lose the last changes
 });
 /* ---------- history is kept for the last 30 days only ---------- */
@@ -217,6 +283,7 @@ function finishSession(me, b) {
   const now = Date.now(), kind = String(b.kind || ''); if (!KINDS.has(kind)) return { error: 'bad_kind' };
   const n = intIn(b.n, 0, 40), c = intIn(b.c, 0, n), lv = intIn(b.lv, 0, 3), key = String(b.key || '').slice(0, 120) || '-';
   if (n < MIN_N[kind]) return { error: 'too_short' };
+  stat('done:' + kind);
   const pct = n ? Math.round(100 * c / n) : 0, scored = kind === 'quiz' || kind === 'diag';
   const out = { kind, pct, key }, sk = kind + ':' + key;
   // comparison with everybody who did the same before (real users only; asked before this result is added)
@@ -382,15 +449,31 @@ const server = http.createServer(async (req, res) => {
       const beat = setInterval(() => { try { res.write('\n'); } catch (e) {} }, 10000);
       try {
         const result = await Engine.run(body.task, body.payload, r => claude(r).then(o => o.text), n => line({ step: n }));
-        clearInterval(beat);
+        clearInterval(beat); stat('run:' + body.task);
         res.end(JSON.stringify({ result }) + '\n');
         console.log('[run]', body.task, 'ok', Math.round((Date.now() - t0) / 1000) + 's');
       } catch (e) {
         clearInterval(beat);
+        stat('runfail:' + body.task);
         console.error('[run]', body.task, 'failed after', Math.round((Date.now() - t0) / 1000) + 's:', e.message);
         res.end(JSON.stringify({ error: e.code || 'failed' }) + '\n');
       }
       return;
+    }
+
+    if (url === '/api/ev' && req.method === 'POST') {
+      if (!sameOrigin(req)) return send(res, 403, { error: 'origin' });
+      if (!limiter(evHits, ipOf(req), 200)) return send(res, 429, { error: 'too_many' });
+      const b = await readBody(req, 1200), ev = String(b.e || ''), arg = String(b.a || '').slice(0, 40), cid = String(b.c || '');
+      if (!EVENTS.has(ev) || !/^[\w:.-]{0,40}$/.test(arg) || !/^[a-z0-9]{12,40}$/.test(cid)) return send(res, 400, { error: 'bad' });
+      stat(ev + (arg ? ':' + arg : ''), cid);
+      return send(res, 204, '');
+    }
+
+    if (url === '/api/stats' && req.method === 'GET') {
+      if (!ADMIN) return send(res, 404, { error: 'not_found' });
+      if (!limiter(statHits, ipOf(req), 30) || !isAdmin(req)) return send(res, 401, { error: 'token' });
+      return send(res, 200, Object.assign(statsReport(), { feedback: await recentFeedback(40), v: VERSION }));
     }
 
     if (url === '/api/leaderboard' && req.method === 'GET') {
@@ -411,6 +494,7 @@ const server = http.createServer(async (req, res) => {
       if (!limiter(fbHits, ipOf(req), 40)) return send(res, 429, { error: 'too_many' });
       const b = await readBody(req, 4000), me = userOf(req), f = path.join(DATA, 'feedback.jsonl');
       const rec = { t: Date.now(), kind: String(b.kind || '').slice(0, 20), mode: String(b.mode || '').slice(0, 20), lang: String(b.lang || '').slice(0, 3), r: b.r > 0 ? 1 : b.r < 0 ? -1 : 0, note: String(b.note || '').slice(0, 300), uid: me ? me.id : null };
+      stat('fb:' + (rec.mode || rec.kind || 'x').replace(/[^\w-]/g, '') + (rec.r > 0 ? ':up' : rec.r < 0 ? ':down' : ':none'));
       let size = 0; try { size = fs.statSync(f).size; } catch (e) {}
       if (size < 5e6) fs.appendFile(f, JSON.stringify(rec) + '\n', () => {});   // one line per vote; read it with any text editor
       if (remoteReady) rcmd(['RPUSH', 'aiqap:feedback', JSON.stringify(rec)]).catch(e => console.error('[remote] feedback: ' + e.message));
@@ -521,6 +605,6 @@ const server = http.createServer(async (req, res) => {
   }
 });
 restore().then(() => {
-  loadAll(); sweepHistory(); setInterval(sweepHistory, 24 * 3600 * 1000).unref();
+  loadAll(); loadStats(); sweepHistory(); setInterval(sweepHistory, 24 * 3600 * 1000).unref();
   server.listen(PORT, () => console.log('AIQAP: http://localhost:' + PORT + (KEY ? ' (AI: ' + MODEL + ')' : ' (AI key missing: only the ready topics work)')));
 });

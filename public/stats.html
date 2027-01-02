@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="kk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#0B4F4C">
+<title>AIQAP · статистика</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700&family=Noto+Sans:wght@400;600&display=swap">
+<style>
+:root{--bg:#FFF8EE;--card:#FFFDF9;--deep:#0B4F4C;--ink:#1d2b2a;--mut:#5d6f6d;--line:#e6dccb;--au:#D9B26F;--au3:#F7E9CF;--tq3:#DDF1EE;--hf:'Montserrat',system-ui,sans-serif;--bf:'Noto Sans',system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:400 1rem/1.5 var(--bf)}
+header{background:var(--deep);color:#fff;padding:1rem 1.2rem;display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
+header h1{margin:0;font:700 1.15rem var(--hf);flex:1}
+header a,header button{color:#fff;background:rgba(255,255,255,.14);border:0;border-radius:999px;padding:.45rem .9rem;font:600 .85rem var(--bf);cursor:pointer;text-decoration:none}
+main{max-width:64rem;margin:0 auto;padding:1.2rem}
+h2{font:700 1.05rem var(--hf);color:var(--deep);margin:2rem 0 .6rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:1.1rem;padding:1rem 1.1rem}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(10.5rem,1fr));gap:.7rem}
+.kpi small{display:block;color:var(--mut);font-size:.8rem}.kpi b{display:block;font:700 1.7rem var(--hf);color:var(--deep);line-height:1.15}.kpi span{font-size:.8rem;color:var(--mut)}
+#gate{max-width:24rem;margin:18vh auto 0;text-align:center}
+#gate input{width:100%;padding:.7rem .9rem;border:1px solid var(--line);border-radius:.8rem;font:400 1rem var(--bf);margin:.7rem 0}
+#gate button{width:100%;padding:.7rem;border:0;border-radius:999px;background:var(--deep);color:#fff;font:600 1rem var(--bf);cursor:pointer}
+#msg{color:#9a3412;min-height:1.4rem;margin-top:.5rem}
+table{width:100%;border-collapse:collapse;font-size:.92rem}th,td{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:600;font-size:.8rem}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.bar{display:flex;align-items:center;gap:.6rem;margin:.32rem 0}.bar .l{flex:0 0 14rem;font-size:.88rem}.bar .t{flex:1;background:var(--tq3);border-radius:.4rem;height:1rem;overflow:hidden}.bar .t i{display:block;height:100%;background:var(--deep);border-radius:0 .4rem .4rem 0;min-width:2px}.bar .v{flex:0 0 5.5rem;text-align:right;font-size:.85rem;font-variant-numeric:tabular-nums}
+.bar .t{min-width:6rem}@media(max-width:560px){.bar{flex-wrap:wrap}.bar .l{flex:1 0 100%}}
+.chart{display:flex;align-items:flex-end;gap:3px;height:9rem;border-bottom:1px solid var(--line);padding-top:.3rem}.chart i{flex:1;background:var(--deep);border-radius:3px 3px 0 0;min-height:2px}.chart i.z{background:var(--line)}
+.axis{display:flex;gap:3px;font-size:.7rem;color:var(--mut);margin-top:.25rem}.axis span{flex:1;text-align:center;overflow:hidden;white-space:nowrap}
+.fb{display:grid;gap:.5rem}.fb div{border-left:3px solid var(--au);padding:.2rem .7rem;font-size:.9rem}.fb small{color:var(--mut)}
+details{margin-top:.6rem}summary{cursor:pointer;color:var(--mut);font-size:.85rem}
+.note{color:var(--mut);font-size:.85rem}
+</style>
+</head>
+<body>
+<header><h1>AIQAP · статистика</h1><span id="store" class="note" style="color:#cfe"></span><button id="out" hidden>Шығу</button><a href="./">Сайтқа</a></header>
+<main>
+ <section id="gate" class="card">
+  <h2 style="margin-top:0">Иесіне арналған бет</h2>
+  <p class="note">Render → Environment ішіне қойған <b>ADMIN_TOKEN</b> мәнін енгіз. Ол тек осы қойындыда, жабылғанша ғана сақталады.</p>
+  <input id="tok" type="password" autocomplete="current-password" placeholder="ADMIN_TOKEN">
+  <button id="go" type="button">Ашу</button><div id="msg" role="alert"></div>
+ </section>
+ <div id="app" hidden></div>
+</main>
+<script src="stats.js?v=3.5.0" defer></script>
+</body>
+</html>

@@ -24,6 +24,7 @@ const unite = els => {
   return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
 };
 const fixedish = e => { for (let n = e; n && n.nodeType === 1; n = n.parentElement) { const p = getComputedStyle(n).position; if (p === 'fixed' || p === 'sticky') return true; } return false; };
+const tk = (e, a) => { try { W.AIQAP_TRACK && W.AIQAP_TRACK(e, a); } catch (x) {} };
 const authed = () => D.documentElement.dataset.auth === '1';
 
 /* ---------- interface texts ---------- */
@@ -169,7 +170,7 @@ const settle = fit => { S.timers.forEach(clearTimeout); S.timers = [260, 650, 11
 
 async function show(i) {
   const my = ++S.token; S.i = Math.max(0, Math.min(i, S.list.length - 1)); S.step = S.list[S.i];
-  const st = S.step; S.root.classList.add('busy'); card();
+  const st = S.step; S.root.classList.add('busy'); card(); tk('tour', 'step' + (S.i + 1));
   if (st.route) {
     const cur = location.hash || '#/', same = (cur === '#/' || cur === '') && st.route === '#/' || cur === st.route;
     if (!same) {
@@ -203,9 +204,11 @@ D.addEventListener('keydown', e => {                                     // welc
 function go(d) { const n = S.i + d; if (n < 0) return; if (n >= S.list.length) { finish('done'); return; } show(n); }
 
 function start() {
-  closeWelcome(); closeMode(true);
+  if ($('#tw')) tk('welcome', 'start');
+  closeWelcome(true); closeMode(true);
   if (S.on) return;
   S.list = steps(); S.on = true; S.prev = D.activeElement; build();
+  tk('tour', 'start');
   D.addEventListener('keydown', onKey, true); addEventListener('resize', onResize); addEventListener('scroll', onResize, { passive: true });
   show(0);
 }
@@ -213,6 +216,7 @@ function finish(kind, dest) {
   if (!S.on) return;
   S.on = false; S.token++; S.timers.forEach(clearTimeout);
   D.removeEventListener('keydown', onKey, true); removeEventListener('resize', onResize); removeEventListener('scroll', onResize);
+  tk('tour', kind === 'done' ? 'done' : 'skip' + (S.i + 1));
   LS.set('tour', kind); if (S.root) S.root.remove(); S.root = null;
   if (dest) location.hash = dest; else if (S.prev && S.prev.focus) { try { S.prev.focus({ preventScroll: true }); } catch (e) {} }
 }
@@ -226,9 +230,10 @@ function showWelcome() {
     '<p class="tw-eye">' + esc(T(UI.wEye)) + '</p><h2 id="twT">' + esc(T(UI.wT)) + '</h2><p>' + esc(T(wText(n))) + '</p>' +
     '<div class="tw-act"><button type="button" class="btn big glowbtn" data-tw="start">' + esc(T(UI.wStart)) + ico('ir') + '</button><button type="button" class="btn3 big" data-tw="later">' + esc(T(UI.wLater)) + '</button></div>' +
     '<p class="tw-note">' + esc(T(UI.wNote)) + '</p></div>';
+  tk('welcome', 'shown');
   D.body.append(r); S.prevW = D.activeElement; const b = $('[data-tw=start]', r); if (b) b.focus({ preventScroll: true });
 }
-function closeWelcome(keep) { const r = $('#tw'); if (!r) return; r.remove(); if (!keep) LS.set('tour', LS.get('tour') || 'later'); }
+function closeWelcome(keep) { const r = $('#tw'); if (!r) return; r.remove(); if (!keep) { if (!LS.get('tour')) tk('welcome', 'later'); LS.set('tour', LS.get('tour') || 'later'); } }
 
 /* ---------- mode / page side panel ---------- */
 const MI = {
